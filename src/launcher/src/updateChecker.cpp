@@ -21,52 +21,30 @@ namespace {
 constexpr qint64 MAX_METADATA_SIZE = 2 * 1024 * 1024;
 
 QString LauncherRelativePath() {
-#if defined(_WIN32)
-	return QStringLiteral("kyty_launcher.exe");
-#elif defined(__APPLE__)
-	return QStringLiteral("KytyPS5.app/Contents/MacOS/KytyPS5");
-#else
-	return QStringLiteral("kyty_launcher");
-#endif
+	return QStringLiteral("sillicene_launcher.exe");
 }
 
 QString InstallDirectory() {
-	QDir dir(QCoreApplication::applicationDirPath());
-#if defined(__APPLE__)
-	// Official macOS releases are a bundle; never update a flat development build.
-	if (!dir.cdUp() || !dir.cdUp() || dir.dirName() != QStringLiteral("KytyPS5.app") ||
-	    !dir.cdUp()) {
-		return {};
-	}
-#endif
-	return dir.absolutePath();
+	return QCoreApplication::applicationDirPath();
 }
 
 QString HelperName() {
-#if defined(_WIN32)
 	return QStringLiteral("kyty_updater.exe");
-#else
-	return QStringLiteral("kyty_updater");
-#endif
 }
 
 QNetworkRequest Request(const QUrl& url) {
 	QNetworkRequest request(url);
 	request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
 	                     QNetworkRequest::NoLessSafeRedirectPolicy);
-	request.setRawHeader("User-Agent", "KytyPS5-Updater");
+	request.setRawHeader("User-Agent", "sillicene-updater");
 	request.setTransferTimeout(30000);
 	return request;
 }
 
 QString TarProgram() {
-#if defined(_WIN32)
 	// Use the OS tool, not a tar.exe from the download or current directory.
 	return QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")))
 	    .filePath(QStringLiteral("System32/tar.exe"));
-#else
-	return QStringLiteral("/usr/bin/tar");
-#endif
 }
 
 } // namespace
@@ -133,7 +111,7 @@ void UpdateChecker::ShowPreviousResult(QWidget* parent) {
 		message = success ? tr("The update was installed successfully.")
 		                  : tr("The update could not be installed.");
 	}
-	QMessageBox(success ? QMessageBox::Information : QMessageBox::Warning, tr("KytyPS5 Update"),
+	QMessageBox(success ? QMessageBox::Information : QMessageBox::Warning, tr("sillicene update"),
 	            message, QMessageBox::Ok, parent)
 	    .exec();
 }
@@ -216,7 +194,7 @@ void UpdateChecker::CheckCurrent(const UpdateRelease::Info& current, bool manual
 }
 
 void UpdateChecker::OfferUpdate() {
-	QMessageBox question(QMessageBox::Information, tr("KytyPS5 Update"),
+	QMessageBox question(QMessageBox::Information, tr("sillicene update"),
 	                     tr("Version %1 is available.\n\nCurrent: %2\n\n"
 	                        "Download and install it now? The launcher will restart. Your settings "
 	                        "and games are kept.")
@@ -251,7 +229,7 @@ void UpdateChecker::Download() {
 	m_workspace = std::make_unique<QTemporaryDir>(
 	    QDir(directory).filePath(QStringLiteral(".kyty-update-XXXXXX")));
 	if (!m_workspace->isValid()) {
-		Finish(tr("The installation folder is not writable. Move KytyPS5 to a writable folder and "
+		Finish(tr("The installation folder is not writable. Move sillicene to a writable folder and "
 		          "try again."));
 		return;
 	}
@@ -273,7 +251,7 @@ void UpdateChecker::Download() {
 	emit InstallingChanged(true);
 	m_progress = new QProgressDialog(tr("Downloading %1…").arg(m_release.tag), tr("Cancel"), 0, 100,
 	                                 m_parent);
-	m_progress->setWindowTitle(tr("KytyPS5 Update"));
+	m_progress->setWindowTitle(tr("sillicene update"));
 	m_progress->setWindowModality(Qt::ApplicationModal);
 	m_progress->setAutoClose(false);
 	m_progress->setAutoReset(false);
@@ -424,11 +402,11 @@ void UpdateChecker::Finish(QString error, bool report) {
 	if (error.isEmpty()) {
 		return;
 	}
-	qWarning() << "KytyPS5 updater:" << error;
+	qWarning() << "sillicene updater:" << error;
 	if (!report) {
 		return;
 	}
-	QMessageBox message(QMessageBox::Warning, tr("KytyPS5 Update"), error, QMessageBox::Close,
+	QMessageBox message(QMessageBox::Warning, tr("sillicene update"), error, QMessageBox::Close,
 	                    m_parent);
 	if (!release_page.isEmpty()) {
 		message.addButton(QMessageBox::Open);

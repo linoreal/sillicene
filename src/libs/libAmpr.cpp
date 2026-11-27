@@ -577,6 +577,7 @@ enum class AmmCommandKind : uint32_t {
 	MapDirect,
 	MapAsPrt,
 	RemapIntoPrt,
+	AllocatePaForPrt,
 	Unmap,
 };
 
@@ -1022,9 +1023,11 @@ static int ExecuteAmmMapCommand(const CommandBufferState::AmmMapCommand& command
 		return LibKernel::KERNEL_ERROR_EINVAL;
 	}
 
-	if (command.kind == AmmCommandKind::MapAuto) {
-		return LibKernel::Memory::MapAutomaticMemory(command.va, command.size, command.type,
-		                                             NormalizeAmmProtection(command.prot));
+	if (command.kind == AmmCommandKind::MapAuto ||
+	    command.kind == AmmCommandKind::AllocatePaForPrt) {
+		return LibKernel::Memory::MapAutomaticMemory(
+		    command.va, command.size, command.type, NormalizeAmmProtection(command.prot),
+		    command.kind == AmmCommandKind::AllocatePaForPrt);
 	}
 	if (command.kind == AmmCommandKind::MapAsPrt) {
 		return LibKernel::Memory::MapPrtMemory(command.va, command.size);
@@ -2223,6 +2226,39 @@ static int KYTY_SYSV_ABI AmmCommandBufferMapAsPrt(void* command_buffer, uint64_t
 	           : LibKernel::KERNEL_ERROR_EBUSY;
 }
 
+static int KYTY_SYSV_ABI AmmCommandBufferAllocatePaForPrt(void* command_buffer, uint64_t va,
+                                                          uint64_t size, int32_t type,
+                                                          int32_t prot) {
+	PRINT_NAME();
+
+	if (command_buffer == nullptr || !ValidateAmmMapArgs(va, size) || type < 11 || type > 20 ||
+	    (prot & ~0x3f3) != 0) {
+		return LibKernel::KERNEL_ERROR_EINVAL;
+	}
+	// CPU, AMPR and ACP writes also grant the corresponding read access.
+	prot |= (prot >> 1) & 0x141;
+	const uint32_t record[] = {
+	    0x326u | static_cast<uint32_t>(type) << 27 | static_cast<uint32_t>(prot) << 12,
+	    static_cast<uint32_t>(va >> 14),
+	    0x40000000u | static_cast<uint32_t>((size >> 12) & 0x1ffffffc) |
+	        static_cast<uint32_t>((va >> 46) & 3),
+	    0x3fbu};
+	CommandBufferState::AmmMapCommand command {};
+	command.kind = AmmCommandKind::AllocatePaForPrt;
+	command.va   = va;
+	command.size = size;
+	command.type = type;
+	command.prot = prot;
+
+	auto* record_addr = AppendCommandRecord(reinterpret_cast<uint64_t>(command_buffer), command,
+	                                        sizeof(record));
+	if (record_addr == nullptr) {
+		return LibKernel::KERNEL_ERROR_EBUSY;
+	}
+	std::memcpy(record_addr, record, sizeof(record));
+	return OK;
+}
+
 static int KYTY_SYSV_ABI AmmCommandBufferRemapIntoPrt(void* command_buffer, uint64_t va,
                                                       uint64_t old_va, uint64_t size, int32_t prot,
                                                       int32_t prot_mask) {
@@ -2474,6 +2510,7 @@ LIB_DEFINE(InitAmpr_1) {
 	LIB_FUNC("8TBE+9XCZbI", Ampr::AmmCommandBufferMapDirect);
 	LIB_FUNC("kOfZlhbVAkc", Ampr::AmmCommandBufferMapDirectWithGpuMaskId);
 	LIB_FUNC("ZJCgt+aPHAU", Ampr::AmmCommandBufferMapAsPrt);
+	LIB_FUNC("d3lKWPM6odc", Ampr::AmmCommandBufferAllocatePaForPrt);
 	LIB_FUNC("0Xo9g4goDXU", Ampr::AmmCommandBufferRemapIntoPrt);
 	LIB_FUNC("3A2X6OCHtnA", Ampr::AmmCommandBufferUnmapToPrt);
 	LIB_FUNC("M-VFI2DJWQA", Ampr::AmmCommandBufferUnmap);

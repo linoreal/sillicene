@@ -6,10 +6,13 @@
 #include "common/stringUtils.h"
 
 #include <filesystem>
+#include <string>
 
 namespace Emulator {
 
 struct RunOptions {
+	bool discord = true;
+	std::string watermark = "off";
 	Config::ConfigOptions                config;
 	std::filesystem::path                app0_dir;
 	std::filesystem::path                elf;

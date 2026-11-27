@@ -11,6 +11,7 @@
 #include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
+#include <vector>
 
 namespace Log {
 
@@ -32,26 +33,21 @@ static void WriteStdout(std::string_view text, fmt::text_style style) {
 void Initialize() {
 	g_initialized        = true;
 	const auto direction = Config::GetPrintfDirection();
-	const auto path      = Config::GetPrintfOutputFile();
-	g_console            = direction == Config::LogDirection::Console;
+	const auto path = std::filesystem::temp_directory_path() / "sillicene" / "logs" / "sillicene.log";
+	g_console      = direction == Config::LogDirection::Console;
 	delete g_logger;
 	g_logger = nullptr;
 
-	spdlog::sink_ptr sink;
-	if (g_console) {
-		sink = std::make_shared<spdlog::sinks::stdout_sink_mt>();
-	} else if (direction == Config::LogDirection::File && !path.empty()) {
-		if (path.has_parent_path()) {
-			std::filesystem::create_directories(path.parent_path());
-		}
-		const bool truncate = std::getenv(RelaunchedVariable) == nullptr;
-		sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.native(), truncate);
-	}
-	if (sink != nullptr) {
+	std::filesystem::create_directories(path.parent_path());
+	const bool truncate = std::getenv(RelaunchedVariable) == nullptr;
+	std::vector<spdlog::sink_ptr> sinks;
+	sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.native(), truncate));
+	if (g_console) sinks.push_back(std::make_shared<spdlog::sinks::stdout_sink_mt>());
+	for (const auto& sink: sinks) {
 		sink->set_formatter(std::make_unique<spdlog::pattern_formatter>(
 		    "%v", spdlog::pattern_time_type::local, ""));
-		g_logger = new spdlog::logger("kyty", std::move(sink));
 	}
+	g_logger = new spdlog::logger("sillicene", sinks.begin(), sinks.end());
 }
 
 void Flush() {
@@ -65,7 +61,43 @@ bool IsSilent() {
 	return g_initialized && g_logger == nullptr;
 }
 
+namespace {
+
+constexpr size_t RECENT_LINE_COUNT = 64;
+std::mutex       g_recent_mutex;
+std::string      g_recent_lines[RECENT_LINE_COUNT];
+size_t           g_recent_next  = 0;
+size_t           g_recent_total = 0;
+
+// Keeps the tail the overlay shows, even while the log itself goes to a file or nowhere.
+void RememberLine(std::string_view text) {
+	while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+		text.remove_suffix(1);
+	}
+	if (text.empty()) {
+		return;
+	}
+	std::scoped_lock lock(g_recent_mutex);
+	g_recent_lines[g_recent_next].assign(text);
+	g_recent_next = (g_recent_next + 1) % RECENT_LINE_COUNT;
+	g_recent_total++;
+}
+
+} // namespace
+
+std::vector<std::string> RecentLines(size_t max_count) {
+	std::scoped_lock         lock(g_recent_mutex);
+	const auto               count = std::min({max_count, g_recent_total, RECENT_LINE_COUNT});
+	std::vector<std::string> lines;
+	lines.reserve(count);
+	for (size_t i = count; i > 0; i--) {
+		lines.push_back(g_recent_lines[(g_recent_next + RECENT_LINE_COUNT - i) % RECENT_LINE_COUNT]);
+	}
+	return lines;
+}
+
 void Write(fmt::text_style style, std::string_view text) {
+	RememberLine(text);
 	if (!g_initialized) {
 		WriteStdout(text, style);
 		return;

@@ -1,21 +1,27 @@
 #include "graphics/presentation/performanceOverlay.h"
 
+#include "cmake_config.h"
 #include "common/debugCounters.h"
 #include "common/emulatorConfig.h"
 #include "common/hostStats.h"
+#include "common/logging/log.h"
+#include "common/systemInfo.h"
 #include "graphics/host_gpu/graphicContext.h"
 #include "imgui.h"
 #include "kernel/memory.h"
+#include "kytyBuildNumber.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -38,6 +44,9 @@ constexpr size_t COUNTER_COUNT     = static_cast<size_t>(Counter::Count);
 constexpr auto   HITCH_WINDOW      = std::chrono::seconds(10);
 // At least 50 ms per hitch means at most 200 can finish in a ten-second window.
 constexpr size_t HITCH_HISTORY     = 256;
+std::atomic<int> g_watermark_mode {0}; // 0 off, 1 vector mark, 2 text
+std::string g_game_name;
+const auto g_process_started = Clock::now();
 
 using CounterTotals = std::array<uint64_t, COUNTER_COUNT>;
 
@@ -64,6 +73,16 @@ constexpr ImU32 GOOD    = IM_COL32(96, 220, 120, 255);
 constexpr ImU32 MEDIUM  = IM_COL32(230, 195, 60, 255);
 constexpr ImU32 BAD     = IM_COL32(235, 80, 70, 255);
 constexpr ImU32 NEUTRAL = IM_COL32(160, 160, 160, 255);
+
+// Palette carried over from the sillicene overlay of the Xbox build.
+constexpr ImU32 SIL_ACCENT   = IM_COL32(150, 151, 204, 255);
+constexpr ImU32 SIL_TEXT     = IM_COL32(218, 218, 240, 255);
+constexpr ImU32 SIL_MUTED    = IM_COL32(182, 170, 207, 255);
+constexpr ImU32 SIL_GOOD     = IM_COL32(172, 203, 138, 255);
+constexpr ImU32 SIL_FPS      = IM_COL32(255, 194, 116, 255);
+constexpr ImU32 SIL_INTEL    = IM_COL32(135, 206, 250, 255);
+constexpr ImU32 SIL_AMD      = IM_COL32(240, 128, 128, 255);
+constexpr size_t SIL_LOG_LINES = 5;
 
 struct FrameWindow {
 	std::array<float, FRAME_HISTORY> intervals_ms {};
@@ -504,35 +523,6 @@ void Refresh(Snapshot& shown, const GraphicContext& graphics, Clock::time_point 
 	}
 }
 
-void DrawCompact(const Snapshot& shown) {
-	if (!ImGui::BeginTable("##performance", 2, TABLE_FLAGS)) {
-		return;
-	}
-	const auto& host = shown.host;
-	if (shown.max_frame_ms > 0.0) {
-		Row("Worst frame", Fmt("%.1f ms", shown.max_frame_ms), FrameTimeColor(shown.max_frame_ms));
-	}
-	Row("CPU", host.process_cpu_percent
-	               ? Fmt("%.0f%%  of %u threads", *host.process_cpu_percent, host.logical_cores)
-	               : std::string("n/a"));
-	Row("GPU", Percent(host.gpu_percent));
-	GpuActivityRows(shown);
-	CompilationRows(shown);
-	if (shown.device_memory) {
-		Row("GPU memory", Bytes(*shown.device_memory) + " / " + Bytes(shown.device_budget));
-	}
-	TransferRow(shown, "Texture transfers", Counter::TextureUploadBytes,
-	            Counter::TextureDownloadBytes);
-	TransferRow(shown, "Buffer transfers", Counter::BufferUploadBytes,
-	            Counter::BufferDownloadBytes);
-	Row("Emulator RAM", Bytes(host.process_memory));
-	if (host.system_memory_used && host.system_memory_total) {
-		Row("System RAM",
-		    Bytes(*host.system_memory_used) + " / " + Bytes(*host.system_memory_total));
-	}
-	ImGui::EndTable();
-}
-
 void DrawFramesAndCpu(const Snapshot& shown, vk::Extent2D extent) {
 	const auto& host = shown.host;
 	if (BeginSection("Frames")) {
@@ -743,6 +733,145 @@ void DrawMemoryAndIo(const Snapshot& shown) {
 	}
 }
 
+// The header block brought over from the sillicene overlay: build, console badge and frame rate,
+// then the hardware the frame is running on.
+void DrawSilliceneHeader(const Snapshot& shown, const GraphicContext& graphics) {
+	ImGui::TextColored(Color(SIL_ACCENT), "sillicene %s.%s", KYTY_VERSION, KYTY_BUILD_NUMBER);
+	const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - g_process_started);
+	ImGui::TextColored(Color(SIL_MUTED), "Elapsed %02lld:%02lld:%02lld",
+	                   static_cast<long long>(elapsed.count() / 3600),
+	                   static_cast<long long>((elapsed.count() / 60) % 60),
+	                   static_cast<long long>(elapsed.count() % 60));
+	if (!g_game_name.empty()) ImGui::TextColored(Color(SIL_TEXT), "%s", g_game_name.c_str());
+
+	ImGui::TextColored(Color(SIL_TEXT), "x64");
+	const std::string fps = shown.fps > 0.0     ? Fmt("%.0f FPS", shown.fps)
+	                        : shown.stalled_s >= 1.0
+	                            ? Fmt("stalled %.0f s", shown.stalled_s)
+	                            : std::string("waiting");
+	const float       width = ImGui::CalcTextSize(fps.c_str()).x;
+	ImGui::SameLine();
+	ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+	                              ImGui::GetContentRegionMax().x - width));
+	ImGui::TextColored(Color(shown.fps > 0.0 ? SIL_FPS : BAD), "%s", fps.c_str());
+
+	static const Common::SystemInfo info = Common::GetSystemInfo();
+	if (!info.ProcessorName.empty()) {
+		const bool intel = info.ProcessorName.rfind("Intel", 0) == 0;
+		ImGui::TextColored(Color(intel ? SIL_INTEL : SIL_AMD), "%s", info.ProcessorName.c_str());
+	}
+
+	const auto props = graphics.GetPhysicalDeviceProperties();
+	ImGui::TextColored(Color(SIL_GOOD), "%s", props.deviceName.data());
+	// The driver version encoding is vendor specific, so show it verbatim.
+	ImGui::TextColored(Color(SIL_MUTED), "Driver %u.%u.%u   API Vulkan %u.%u",
+	                   VK_API_VERSION_MAJOR(props.driverVersion),
+	                   VK_API_VERSION_MINOR(props.driverVersion),
+	                   VK_API_VERSION_PATCH(props.driverVersion), VK_API_VERSION_MAJOR(props.apiVersion),
+	                   VK_API_VERSION_MINOR(props.apiVersion));
+}
+
+// Compact usage block in the sillicene layout: CPU/RAM, system RAM, GPU/VRAM, frame size.
+void DrawSilliceneUsage(const Snapshot& shown) {
+	const auto& host = shown.host;
+	ImGui::Text("CPU %s   RAM %s", Percent(host.process_cpu_percent).c_str(),
+	            Bytes(host.process_memory).c_str());
+	if (host.system_memory_used && host.system_memory_total) {
+		const double share = *host.system_memory_total != 0
+		                         ? static_cast<double>(*host.system_memory_used) /
+		                               static_cast<double>(*host.system_memory_total) * 100.0
+		                         : 0.0;
+		ImGui::Text("System RAM %s / %s (%.0f%%)", Bytes(*host.system_memory_used).c_str(),
+		            Bytes(*host.system_memory_total).c_str(), share);
+	}
+	ImGui::TextColored(Color(SIL_TEXT), "GPU %s", Percent(host.gpu_percent).c_str());
+	if (shown.device_memory) {
+		ImGui::TextColored(Color(SIL_TEXT), "VRAM %s / %s", Bytes(*shown.device_memory).c_str(),
+		                   Bytes(shown.device_budget).c_str());
+	}
+	if (host.gpu_memory_allocated) {
+		ImGui::TextColored(Color(SIL_TEXT), "Shared %s", Bytes(*host.gpu_memory_allocated).c_str());
+	}
+	if (shown.guest_width != 0) {
+		ImGui::TextColored(Color(SIL_TEXT), "Frame %ux%u", shown.guest_width, shown.guest_height);
+	}
+}
+
+// Last log lines, so a hang or a rejected call is visible without leaving the game.
+void DrawSilliceneLogTail() {
+	const auto lines = Log::RecentLines(SIL_LOG_LINES);
+	if (lines.empty()) {
+		return;
+	}
+	ImGui::Separator();
+	for (const auto& line: lines) {
+		std::string text = line.size() > 130 ? line.substr(0, 127) + "..." : line;
+		std::string lower = text;
+		std::ranges::transform(lower, lower.begin(),
+		                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		const bool failed = lower.find("error") != std::string::npos ||
+		                    lower.find("fail") != std::string::npos;
+		const bool warned = lower.find("warn") != std::string::npos;
+		const ImU32 color = failed ? BAD : (warned ? SIL_FPS : SIL_MUTED);
+		ImGui::TextColored(Color(color), "%s", text.c_str());
+	}
+}
+
+// Right panel: what the shader recompiler and the loading path are doing. The Xbox overlay
+// gained this pane after the "content renders small / black screen" hunts, where knowing
+// whether the guest was still compiling or had stalled was the whole diagnosis.
+void DrawSilliceneShaders(const Snapshot& shown) {
+	const auto compiled      = Total(shown, Counter::ShadersCompiled);
+	const auto compiled_rate = Rate(shown, Counter::ShadersCompiled);
+	const auto pipelines     = Total(shown, Counter::PipelinesCreated);
+	const auto pipeline_rate = Rate(shown, Counter::PipelinesCreated);
+	const auto avg_compile   = compiled != 0
+	                               ? static_cast<double>(Total(shown, Counter::ShaderCompileNs)) /
+	                                     1e6 / static_cast<double>(compiled)
+	                               : 0.0;
+
+	ImGui::TextColored(Color(SIL_TEXT), "SHADERS");
+	ImGui::TextColored(Color(compiled_rate > 0.0 ? SIL_FPS : SIL_MUTED), "%llu compiled  +%.0f/s",
+	                   static_cast<unsigned long long>(compiled), compiled_rate);
+	ImGui::TextColored(Color(SIL_MUTED), "avg %.1f ms  peak %.1f ms", avg_compile,
+	                   static_cast<double>(shown.shader_compile_peak_ns) / 1e6);
+	ImGui::TextColored(Color(pipeline_rate > 0.0 ? SIL_FPS : SIL_MUTED),
+	                   "%llu pipelines  +%.0f/s",
+	                   static_cast<unsigned long long>(pipelines), pipeline_rate);
+	ImGui::TextColored(Color(SIL_MUTED), "VS %llu  PS %llu  CS %llu",
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderVertex)),
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderPixel)),
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderCompute)));
+	ImGui::TextColored(Color(SIL_MUTED), "GS %llu  LS %llu  HS %llu  TES %llu",
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderGeometry)),
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderLocal)),
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderHull)),
+	                   static_cast<unsigned long long>(Total(shown, Counter::ShaderDomain)));
+	ImGui::Separator();
+	const double fps = std::max(shown.fps, 1.0);
+	ImGui::Text("draws       %.0f/frame", Rate(shown, Counter::Draws) / fps);
+	ImGui::Text("dispatches  %.0f/frame", Rate(shown, Counter::Dispatches) / fps);
+	ImGui::Text("indirect    %.0f/frame", Rate(shown, Counter::IndirectDraws) / fps);
+	ImGui::TextColored(Color(SIL_TEXT), "GPU %s", Percent(shown.host.gpu_percent).c_str());
+	ImGui::Separator();
+	ImGui::TextColored(Color(SIL_MUTED), "loading");
+	const auto lines = Log::RecentLines(2);
+	if (lines.empty()) {
+		ImGui::TextColored(Color(SIL_MUTED), "idle");
+	} else {
+		for (const auto& line: lines) {
+			std::string text = line.size() > 62 ? line.substr(0, 59) + "..." : line;
+			std::string lower = text;
+			std::ranges::transform(
+			    lower, lower.begin(),
+			    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			const bool failed = lower.find("error") != std::string::npos ||
+			                    lower.find("fail") != std::string::npos;
+			ImGui::TextColored(Color(failed ? BAD : SIL_TEXT), "%s", text.c_str());
+		}
+	}
+}
+
 } // namespace
 
 void PerformanceOverlayRecordFlip(uint32_t guest_width, uint32_t guest_height) noexcept {
@@ -757,6 +886,14 @@ void PerformanceOverlayRecordFlip(uint32_t guest_width, uint32_t guest_height) n
 
 bool PerformanceOverlayEnabled() noexcept {
 	return Common::DebugCounters::Enabled();
+}
+
+void SetPerformanceOverlayWatermark(std::string_view mode) {
+	g_watermark_mode.store(mode == "svg" ? 1 : (mode == "text" ? 2 : 0), std::memory_order_release);
+}
+
+void SetPerformanceOverlayGameName(std::string_view name) {
+	g_game_name.assign(name);
 }
 
 void TogglePerformanceOverlay() noexcept {
@@ -839,28 +976,31 @@ float DrawPerformanceOverlay(const GraphicContext& graphics, vk::Extent2D extent
 	const float scale = std::clamp(std::min(static_cast<float>(extent.width) / 1920.0f,
 	                                        static_cast<float>(extent.height) / 1080.0f),
 	                               0.75f, 1.5f);
-	ImGui::SetNextWindowPos({static_cast<float>(extent.width) - 12.0f * scale, 12.0f * scale},
-	                        ImGuiCond_Always, {1.0f, 0.0f});
-	ImGui::SetNextWindowBgAlpha(details ? 0.82f : 0.72f);
 	constexpr ImGuiWindowFlags FLAGS =
 	    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
 	    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
 	    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus |
 	    ImGuiWindowFlags_AlwaysAutoResize;
-	ImGui::PushFont(nullptr, (details ? 13.0f : 15.0f) * scale);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.0f * scale, 8.0f * scale});
-	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f * scale, 2.0f * scale});
-	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {4.0f * scale, 1.0f * scale});
-	if (ImGui::Begin("##kyty_performance_overlay", nullptr, FLAGS)) {
-		if (shown.fps > 0.0) {
-			ImGui::TextColored(Color(FrameTimeColor(shown.frame_ms)), "%.1f FPS   %.1f ms",
-			                   shown.fps, shown.frame_ms);
-		} else if (shown.stalled_s >= 1.0) {
-			ImGui::TextColored(Color(BAD), "No frames for %.0f s", shown.stalled_s);
-		} else {
-			ImGui::TextDisabled("Waiting for frames");
-		}
+	const auto begin_panel = [&](const char* name) {
+		ImGui::PushFont(nullptr, (details ? 13.0f : 15.0f) * scale);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * scale);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.0f * scale, 8.0f * scale});
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.0f * scale, 2.0f * scale});
+		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {4.0f * scale, 1.0f * scale});
+		ImGui::SetNextWindowBgAlpha(details ? 0.82f : 0.72f);
+		return ImGui::Begin(name, nullptr, FLAGS);
+	};
+	const auto end_panel = [&] {
+		ImGui::End();
+		ImGui::PopStyleVar(4);
+		ImGui::PopFont();
+	};
+
+	// Left: the sillicene header and usage block, where the Xbox overlay kept them.
+	float       bottom = 0.0f;
+	ImGui::SetNextWindowPos({12.0f * scale, 12.0f * scale}, ImGuiCond_Always, {0.0f, 0.0f});
+	if (begin_panel("##kyty_performance_overlay")) {
+		DrawSilliceneHeader(shown, graphics);
 		DrawFrameGraph(shown.history, shown.history_count, (details ? 330.0f : 260.0f) * scale,
 		               46.0f * scale);
 		if (details) {
@@ -875,8 +1015,10 @@ float DrawPerformanceOverlay(const GraphicContext& graphics, vk::Extent2D extent
 				DrawMemoryAndIo(shown);
 				ImGui::EndTable();
 			}
+			// Logs are for the detailed panel only; the compact overlay stays clean.
+			DrawSilliceneLogTail();
 		} else {
-			DrawCompact(shown);
+			DrawSilliceneUsage(shown);
 		}
 #if defined(__APPLE__)
 		ImGui::TextDisabled(details ? "Cmd+Shift+P compact   Cmd+P hide"
@@ -884,11 +1026,48 @@ float DrawPerformanceOverlay(const GraphicContext& graphics, vk::Extent2D extent
 #else
 		ImGui::TextDisabled(details ? "Shift+F2 compact   F2 hide" : "Shift+F2 details   F2 hide");
 #endif
+		bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
 	}
-	const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
-	ImGui::End();
-	ImGui::PopStyleVar(4);
-	ImGui::PopFont();
+	end_panel();
+
+	// Right: shader recompiler and loading telemetry, the pane the Xbox overlay gained.
+	ImGui::SetNextWindowPos({static_cast<float>(extent.width) - 12.0f * scale, 12.0f * scale},
+	                        ImGuiCond_Always, {1.0f, 0.0f});
+	if (begin_panel("##kyty_shader_overlay")) {
+		DrawSilliceneShaders(shown);
+	}
+	end_panel();
+
+	// Vector mark and text are selectable; the default leaves the game image unobstructed.
+	if (g_watermark_mode.load(std::memory_order_acquire) != 0) {
+		constexpr ImGuiWindowFlags MARK_FLAGS =
+		    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+		    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+		    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus |
+		    ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_AlwaysAutoResize;
+		ImGui::SetNextWindowPos(
+		    {static_cast<float>(extent.width) * 0.5f,
+		     static_cast<float>(extent.height) - 8.0f * scale},
+		    ImGuiCond_Always, {0.5f, 1.0f});
+		ImGui::PushFont(nullptr, 13.0f * scale);
+		if (ImGui::Begin("##sillicene_watermark", nullptr, MARK_FLAGS)) {
+			if (g_watermark_mode.load(std::memory_order_relaxed) == 2) {
+				ImGui::TextColored(Color(IM_COL32(150, 151, 204, 200)), "sillicene %s",
+				                   KYTY_BUILD_NUMBER);
+			} else {
+				auto* draw = ImGui::GetWindowDrawList();
+				const ImVec2 p = ImGui::GetCursorScreenPos();
+				const float r = 9.0f * scale;
+				const ImU32 c = IM_COL32(150, 151, 204, 210);
+				draw->AddCircle({p.x + r, p.y + r}, r, c, 6, 2.0f * scale);
+				draw->AddLine({p.x + r * 0.35f, p.y + r}, {p.x + r * 1.65f, p.y + r}, c, 2.0f * scale);
+				draw->AddLine({p.x + r, p.y + r * 0.35f}, {p.x + r, p.y + r * 1.65f}, c, 2.0f * scale);
+				ImGui::Dummy({r * 2.0f, r * 2.0f});
+			}
+		}
+		ImGui::End();
+		ImGui::PopFont();
+	}
 	return bottom;
 }
 

@@ -4,6 +4,7 @@
 #include "common/stringUtils.h"
 #include "common/threads.h"
 #include "emulator.h"
+#include "kytyBuildNumber.h"
 #include "kytyGitVersion.h"
 
 #include <algorithm>
@@ -19,9 +20,15 @@ using namespace Emulator;
 
 static void PrintUsage() {
 	::printf("%s, %s, ver = %s, git = %s, date = %s\n",
-	         KYTY_BUILD == KYTY_BUILD_DEBUG ? "Debug" : "Release", KYTY_TOOLCHAIN, KYTY_VERSION,
-	         KYTY_GIT_VERSION, __DATE__);
+	         KYTY_BUILD == KYTY_BUILD_DEBUG ? "Debug" : "Release", KYTY_TOOLCHAIN,
+	         KYTY_VERSION "." KYTY_BUILD_NUMBER, KYTY_GIT_VERSION, __DATE__);
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	::printf("sillicene --game <dir|elf|zar> [options]\n\n");
+	::printf("  --no-discord                       Disable Discord presence.\n");
+	::printf("  --watermark <svg|text|off>          Select the bottom watermark (default: off).\n");
+#else
 	::printf("kyty_emulator --game <dir|elf|zar> [options]\n\n");
+#endif
 	::printf("Options:\n");
 	::printf("  --game <dir|elf|zar>                 Game directory, ELF, or ZArchive to load.\n");
 	::printf("  --game-patch <json>                  ETAHen cheat file.\n");
@@ -72,7 +79,8 @@ static void PrintUsage() {
 	::printf("  --gpu-assisted-validation            Bounds-check shader accesses on the GPU.\n"
 	         "                                       Implies --vulkan-validation; very slow.\n");
 	::printf("  --shader-validation                  Enable shader validation.\n");
-	::printf("  --shader-cache                       Keep compiled shaders and pipelines between boots.\n");
+	::printf("  --shader-cache                       Keep compiled shaders and pipelines between boots (default).\n");
+	::printf("  --no-shader-cache                    Disable the persistent shader cache.\n");
 	::printf("  --tessellation                      Draw tessellation patches; skipped by default.\n");
 	::printf("  --occlusion-queries                  Count occlusion query samples on the GPU.\n");
 	::printf("  --relaxed-shader-float               Native GPU float ops in shaders; faster, can be inaccurate.\n");
@@ -97,6 +105,7 @@ static void PrintUsage() {
 	::printf(
 	    "  --trophy-duration <seconds>          Trophy toast duration, 5-10. Default: 6.\n");
 	::printf("  --perf-overlay                       Show the performance panel (F2 or Cmd+P).\n");
+	::printf("  --no-perf-overlay                    Start with the panel hidden (F2 shows it).\n");
 	::printf("  --playgo-hack                        Report 1000 PlayGo chunks without chunk metadata.\n");
 	::printf("  --skip-notice-screen                 Skip startup logos and notices in supported games.\n");
 	::printf("  --launch-activity <id>               Launch into this activity (1-32 printable ASCII chars).\n");
@@ -210,6 +219,7 @@ static constexpr Flag FLAGS[] = {
     {"--gpu-assisted-validation", &ConfigOptions::gpu_assisted_validation_enabled},
     {"--shader-validation", &ConfigOptions::shader_validation_enabled},
     {"--shader-cache", &ConfigOptions::shader_cache_enabled},
+    {"--no-shader-cache", &ConfigOptions::shader_cache_enabled, false},
     {"--tessellation", &ConfigOptions::tessellation_enabled},
     {"--occlusion-queries", &ConfigOptions::occlusion_queries_enabled},
     {"--relaxed-shader-float", &ConfigOptions::relaxed_shader_float},
@@ -225,6 +235,7 @@ static constexpr Flag FLAGS[] = {
     {"--sync-raw-image-buffers", &ConfigOptions::sync_raw_image_buffers},
     {"--no-trophy-notifications", &ConfigOptions::trophy_enabled, false},
     {"--perf-overlay", &ConfigOptions::perf_overlay_enabled},
+    {"--no-perf-overlay", &ConfigOptions::perf_overlay_enabled, false},
     {"--playgo-hack", &ConfigOptions::playgo_hack_enabled},
     {"--skip-notice-screen", &ConfigOptions::skip_notice_screen},
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
@@ -254,6 +265,24 @@ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_he
 			return false;
 		}
 
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+		if (arg == "--discord" || arg == "--no-discord") {
+			options.discord = arg == "--discord";
+			continue;
+		}
+#endif
+		if (arg == "--watermark") {
+			if (!NextArg(argc, argv, i, value)) {
+				::printf("missing value for --watermark\n");
+				return false;
+			}
+			if (value != "svg" && value != "text" && value != "off") {
+				::printf("invalid watermark: %s (use svg, text, or off)\n", value.c_str());
+				return false;
+			}
+			options.watermark = value;
+			continue;
+		}
 		if (!NextArg(argc, argv, i, value)) {
 			::printf("missing value for %s\n", arg.c_str());
 			return false;

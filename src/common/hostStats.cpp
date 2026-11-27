@@ -10,8 +10,14 @@
 #if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 #include <windows.h> // IWYU pragma: keep
 // clang-format off
+#include <pdh.h>
+#include <pdhmsg.h> // PDH_MORE_DATA, PDH_CSTATUS_VALID_DATA; pdh.h does not pull it in.
 #include <psapi.h>
 // clang-format on
+#pragma comment(lib, "pdh.lib")
+#include <cwchar>
+#include <string>
+#include <vector>
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -58,9 +64,92 @@ uint64_t FileTimeTo100Ns(const FILETIME& time) {
 	return (static_cast<uint64_t>(time.dwHighDateTime) << 32u) | time.dwLowDateTime;
 }
 
-struct PlatformState {};
+// Windows exposes per-process GPU time and memory through the same performance counters the
+// sillicene overlay read from WMI. The counters are cumulative, so each sample is a rate.
+struct PlatformState {
+	PDH_HQUERY                gpu_query = nullptr;
+	std::vector<PDH_HCOUNTER> gpu_engines;
+	std::vector<PDH_HCOUNTER> gpu_dedicated;
+	std::vector<PDH_HCOUNTER> gpu_shared;
+	bool                      gpu_ready = false;
+};
 
-void SamplePlatform(PlatformState& /*state*/, HostStats& stats, Counters& now) {
+void ExpandGpuCounters(PDH_HQUERY query, const wchar_t* path, std::vector<PDH_HCOUNTER>& out) {
+	DWORD size = 0;
+	if (PdhExpandWildCardPathW(nullptr, path, nullptr, &size, 0) != PDH_MORE_DATA || size == 0) {
+		return;
+	}
+	std::vector<wchar_t> buffer(size);
+	if (PdhExpandWildCardPathW(nullptr, path, buffer.data(), &size, 0) != ERROR_SUCCESS) {
+		return;
+	}
+	for (const wchar_t* item = buffer.data(); *item != L'\0'; item += std::wcslen(item) + 1) {
+		PDH_HCOUNTER counter = nullptr;
+		if (PdhAddCounterW(query, item, 0, &counter) == ERROR_SUCCESS) {
+			out.push_back(counter);
+		}
+	}
+}
+
+void InitGpuQuery(PlatformState& state) {
+	state.gpu_ready = true;
+	if (PdhOpenQueryW(nullptr, 0, &state.gpu_query) != ERROR_SUCCESS) {
+		state.gpu_query = nullptr;
+		return;
+	}
+	const auto  pid = GetCurrentProcessId();
+	std::wstring path;
+	path = L"\\GPU Engine(pid_" + std::to_wstring(pid) + L"_luid_*_phys_*_eng_*)\\Utilization Percentage";
+	ExpandGpuCounters(state.gpu_query, path.c_str(), state.gpu_engines);
+	path = L"\\GPU Process Memory(pid_" + std::to_wstring(pid) + L"_luid_*_phys_*)\\Dedicated Usage";
+	ExpandGpuCounters(state.gpu_query, path.c_str(), state.gpu_dedicated);
+	path = L"\\GPU Process Memory(pid_" + std::to_wstring(pid) + L"_luid_*_phys_*)\\Shared Usage";
+	ExpandGpuCounters(state.gpu_query, path.c_str(), state.gpu_shared);
+	(void)PdhCollectQueryData(state.gpu_query);
+}
+
+double ReadGpuBytes(const std::vector<PDH_HCOUNTER>& counters) {
+	double total = 0.0;
+	for (const auto counter: counters) {
+		PDH_FMT_COUNTERVALUE value {};
+		if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &value) == ERROR_SUCCESS &&
+		    value.CStatus == PDH_CSTATUS_VALID_DATA) {
+			total += value.doubleValue;
+		}
+	}
+	return total;
+}
+
+void SampleGpu(PlatformState& state, HostStats& stats) {
+	if (!state.gpu_ready) {
+		InitGpuQuery(state);
+	}
+	if (state.gpu_query == nullptr || PdhCollectQueryData(state.gpu_query) != ERROR_SUCCESS) {
+		return;
+	}
+	if (!state.gpu_engines.empty()) {
+		// One engine at a time is the useful figure; summing would show >100% with copies.
+		double busy = 0.0;
+		for (const auto counter: state.gpu_engines) {
+			PDH_FMT_COUNTERVALUE value {};
+			if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &value) ==
+			        ERROR_SUCCESS &&
+			    value.CStatus == PDH_CSTATUS_VALID_DATA) {
+				busy = std::max(busy, value.doubleValue);
+			}
+		}
+		stats.gpu_percent = std::min(busy, 100.0);
+	}
+	if (!state.gpu_dedicated.empty()) {
+		stats.gpu_memory_in_use = static_cast<uint64_t>(ReadGpuBytes(state.gpu_dedicated));
+	}
+	if (!state.gpu_shared.empty()) {
+		stats.gpu_memory_allocated = static_cast<uint64_t>(ReadGpuBytes(state.gpu_shared));
+	}
+}
+
+void SamplePlatform(PlatformState& state, HostStats& stats, Counters& now) {
+	SampleGpu(state, stats);
 	const auto process = GetCurrentProcess();
 	FILETIME   creation {};
 	FILETIME   exit {};

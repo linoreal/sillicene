@@ -1,0 +1,3 @@
+#pragma once
+
+#define KYTY_BUILD_NUMBER "@KYTY_BUILD_NUMBER@"

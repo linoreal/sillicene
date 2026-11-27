@@ -138,7 +138,7 @@ if (KYTY_LINKER STREQUAL LD AND NOT LINUX)
 	set(KYTY_LD_OPTIONS "-Wl,--image-base=0x100000000000")
 endif()
 
-project(Kyty${KYTY_PROJECT_NAME}${CMAKE_BUILD_TYPE}${KYTY_COMPILER} VERSION 0.3.0)
+project(Kyty${KYTY_PROJECT_NAME}${CMAKE_BUILD_TYPE}${KYTY_COMPILER} VERSION 0.2.0)
 
 include_directories(
 	${KYTY_THIRD_PARTY_DIR}/gtest/include
@@ -149,7 +149,8 @@ include_directories(
 	${KYTY_SOURCE_DIR}
 )
 
-set(KYTY_VERSION "${PROJECT_VERSION}")
+set(KYTY_VERSION_DATE "26112026")
+set(KYTY_VERSION "${PROJECT_VERSION}+${KYTY_VERSION_DATE}")
 
 configure_file(
   ${KYTY_SOURCE_DIR}/cmake_config.h.in
@@ -165,8 +166,16 @@ add_custom_target(KytyGitVersion
 		-D GIT_EXECUTABLE=${GIT_EXECUTABLE}
 		-D GIT_WORKING_DIRECTORY=${CMAKE_CURRENT_SOURCE_DIR}
 		-P ${KYTY_SOURCE_DIR}/generate_version.cmake
-	BYPRODUCTS ${PROJECT_BINARY_DIR}/kytyGitVersion.h
-	COMMENT "Generate kytyGitVersion.h"
+	COMMAND ${CMAKE_COMMAND}
+		-D INPUT_FILE=${KYTY_SOURCE_DIR}/kytyBuildNumber.h.in
+		-D OUTPUT_FILE=${PROJECT_BINARY_DIR}/kytyBuildNumber.h
+		-D COUNTER_FILE=${PROJECT_BINARY_DIR}/build_number.txt
+		-P ${KYTY_SOURCE_DIR}/generate_build_number.cmake
+	BYPRODUCTS
+		${PROJECT_BINARY_DIR}/kytyGitVersion.h
+		${PROJECT_BINARY_DIR}/kytyBuildNumber.h
+		${PROJECT_BINARY_DIR}/build_number.txt
+	COMMENT "Generate kytyGitVersion.h and kytyBuildNumber.h"
 )
 
 add_library(kyty_git_version INTERFACE)
@@ -984,6 +993,9 @@ if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
 endif()
 
 add_executable(kyty_emulator "${KYTY_SOURCE_DIR}/main.cpp" ${kyty_emulator_src})
+if(WIN32)
+	set_target_properties(kyty_emulator PROPERTIES OUTPUT_NAME sillicene)
+endif()
 configure_macos_guest_address_space(kyty_emulator)
 
 set(KYTY_TROPHY_UNLOCK_SOUND "${CMAKE_CURRENT_SOURCE_DIR}/assets/sounds/trophy-unlock.wav")

@@ -27,11 +27,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fmt/format.h>
+#include <iterator>
+#include <string>
+#include <string_view>
 #include <magic_enum.hpp>
 #include <memory>
 #include <vector>
@@ -622,8 +626,109 @@ static bool IsReadableRange(uint64_t addr, uint64_t size) {
 	return true;
 }
 
+// The fatal guest-context report must be saved with the normal log: stdout is not captured by
+// the file sink, so printf-only diagnostics disappear when the process exits.
+static void WriteGuestFaultLog(const char* format, ...) {
+	char     message[2048];
+	va_list  args;
+	va_start(args, format);
+	const int length = std::vsnprintf(message, sizeof(message), format, args);
+	va_end(args);
+	if (length <= 0) {
+		return;
+	}
+	const auto size = std::min(static_cast<size_t>(length), sizeof(message) - 2);
+	message[size] = '\n';
+	Log::WriteToConsoleAndLog(std::string_view(message, size + 1));
+}
+
+// Names a guest address as "<module>+0x<offset>" for the fatal report. It only walks the program
+// list; nothing here can fault on the guest's behalf.
+static void DescribeGuestAddress(uint64_t vaddr, char* out, size_t out_size) {
+	if (out == nullptr || out_size == 0) {
+		return;
+	}
+	std::snprintf(out, out_size, "0x%016" PRIx64, vaddr);
+	auto* linker = Common::Singleton<RuntimeLinker>::Instance();
+	auto* program = linker == nullptr ? nullptr : linker->FindProgramByAddr(vaddr);
+	if (program == nullptr) {
+		return;
+	}
+	const auto path = Common::PathToGenericString(program->file_name);
+	const auto slash = path.find_last_of('/');
+	std::snprintf(out, out_size, "0x%016" PRIx64 " %s+0x%016" PRIx64, vaddr,
+	              (slash == std::string::npos ? path.c_str() : path.c_str() + slash + 1),
+	              vaddr - program->base_vaddr);
+}
+
+// A stack frame stores the address after a call. Include nearby guest instructions so the fatal
+// report can show what condition led into a title-owned panic without relying on file offsets.
+static void WriteGuestReturnSiteLog(int frame_index, uint64_t return_address) {
+	constexpr size_t BytesBeforeReturn = 128;
+	constexpr size_t BytesAfterReturn  = 32;
+	constexpr size_t ByteCount         = BytesBeforeReturn + BytesAfterReturn;
+	if (return_address < BytesBeforeReturn ||
+	    !IsReadableRange(return_address - BytesBeforeReturn, ByteCount)) {
+		WriteGuestFaultLog("frame[%d] caller code: unavailable", frame_index);
+		return;
+	}
+
+	const auto* code = reinterpret_cast<const uint8_t*>(return_address - BytesBeforeReturn);
+	char        code_line[640];
+	size_t      used = static_cast<size_t>(std::snprintf(
+	    code_line, sizeof(code_line),
+	    "frame[%d] caller code (return at byte %zu; window -%zu..+%zu):", frame_index,
+	    BytesBeforeReturn, BytesBeforeReturn, BytesAfterReturn - 1));
+	for (size_t i = 0; i < ByteCount; i++) {
+		if (used >= sizeof(code_line)) break;
+		const int written = std::snprintf(code_line + used, sizeof(code_line) - used,
+		                                  "%s%02x", (i % 16 == 0) ? "\n " : " ", code[i]);
+		if (written <= 0) break;
+		used += static_cast<size_t>(written);
+	}
+	WriteGuestFaultLog("%s", code_line);
+}
+
 bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exception_info) {
 	const auto* info = &exception_info;
+	// RAGE's pointer-fixup helper uses INT 0x41 when a value is outside its guest mapping table.
+	// In the relevant instruction sequence, the guest itself follows the trap with `xor ecx, ecx`
+	// and a branch to `add rax, rcx; store`, which deliberately preserves the untranslated value.
+	// Resume only for that verified recovery shape; other uses of INT 0x41 remain faults.
+	if (info->type == Common::HostException::ExceptionType::AccessViolation &&
+	    info->native_context != nullptr && info->rax != 0 && info->rax <= 0x10000 && info->r15 != 0 &&
+	    IsReadableRange(info->exception_address, 6)) {
+		uint8_t trap[9] {};
+		std::memcpy(trap, reinterpret_cast<const void*>(info->exception_address), 6);
+		if (trap[0] == 0xcd && trap[1] == 0x41 && trap[2] == 0x31 && trap[3] == 0xc9) {
+			int64_t continuation = 0;
+			if (trap[4] == 0xeb) {
+				continuation = static_cast<int64_t>(info->exception_address) + 6 +
+				               static_cast<int8_t>(trap[5]);
+			} else if (trap[4] == 0xe9 && IsReadableRange(info->exception_address, sizeof(trap))) {
+				std::memcpy(trap + 6, reinterpret_cast<const void*>(info->exception_address + 6), 3);
+				int32_t displacement = 0;
+				std::memcpy(&displacement, trap + 5, sizeof(displacement));
+				continuation = static_cast<int64_t>(info->exception_address) + 9 + displacement;
+			} else {
+				continuation = -1;
+			}
+			uint64_t field_value = 0;
+			uint8_t  fallback[6] {};
+			if (continuation >= 0 &&
+			    IsReadableRange(info->r15, sizeof(field_value)) &&
+			    IsReadableRange(static_cast<uint64_t>(continuation), sizeof(fallback))) {
+				std::memcpy(&field_value, reinterpret_cast<const void*>(info->r15), sizeof(field_value));
+				std::memcpy(fallback, reinterpret_cast<const void*>(continuation), sizeof(fallback));
+				if (field_value == info->rax && fallback[0] == 0x48 && fallback[1] == 0x01 &&
+				    fallback[2] == 0xc8 && fallback[3] == 0x49 && fallback[4] == 0x89 &&
+				    (fallback[5] & 0xc0) != 0xc0) {
+					Loader::X64InstructionEmulator::AdvanceInstructionPointer(info->native_context, 2);
+					return true;
+				}
+			}
+		}
+	}
 
 	if (info->type == Common::HostException::ExceptionType::IllegalInstruction &&
 	    Loader::X64InstructionEmulator::TryEmulate(info->native_context)) {
@@ -664,35 +769,170 @@ bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exception_
 	// faulted, the register file, the faulting code bytes and the top of its stack.
 	{
 		char thread_name[64] = "(host thread)";
+		int  guest_thread_id = 0;
 		if (auto self = Libs::LibKernel::PthreadSelfOrNull(); self != nullptr) {
-			if (Libs::LibKernel::PthreadGetname(self, thread_name) != 0) {
+			guest_thread_id = Libs::LibKernel::PthreadGetthreadid();
+			if (Libs::LibKernel::PthreadGetname(self, thread_name) != 0 || thread_name[0] == '\0') {
 				std::snprintf(thread_name, sizeof(thread_name), "(unnamed guest thread)");
 			}
 		}
-		std::printf("--- Guest fault context ---\n");
-		std::printf("thread: %s\n", thread_name);
-		std::printf("rax=%016" PRIx64 " rbx=%016" PRIx64 " rcx=%016" PRIx64 " rdx=%016" PRIx64 "\n"
-		            "rsi=%016" PRIx64 " rdi=%016" PRIx64 " rbp=%016" PRIx64 " rsp=%016" PRIx64 "\n"
-		            "r8 =%016" PRIx64 " r9 =%016" PRIx64 " r10=%016" PRIx64 " r11=%016" PRIx64 "\n"
-		            "r12=%016" PRIx64 " r13=%016" PRIx64 " r14=%016" PRIx64 " r15=%016" PRIx64 "\n",
-		            info->rax, info->rbx, info->rcx, info->rdx, info->rsi, info->rdi, info->rbp,
-		            info->rsp, info->r8, info->r9, info->r10, info->r11, info->r12, info->r13,
-		            info->r14, info->r15);
-		if (IsReadableRange(info->exception_address - 48, 96)) {
-			const auto* code = reinterpret_cast<const uint8_t*>(info->exception_address - 48);
-			std::printf("code (pc-48 .. pc+48, fault at byte 48):");
-			for (int i = 0; i < 96; i++) {
-				std::printf("%s%02x", (i % 16 == 0) ? "\n " : " ", code[i]);
-			}
-			std::printf("\n");
+		WriteGuestFaultLog("--- Guest fault context ---");
+		WriteGuestFaultLog("thread: %s (guest id=%d)", thread_name, guest_thread_id);
+		WriteGuestFaultLog("exception: type=%u code=0x%08x access=%u address=0x%016" PRIx64,
+		                   static_cast<unsigned>(info->type), info->native_code,
+		                   static_cast<unsigned>(info->access_violation_type),
+		                   info->access_violation_vaddr);
+		{
+			char pc[160];
+			char rax[160];
+			DescribeGuestAddress(info->exception_address, pc, sizeof(pc));
+			DescribeGuestAddress(info->rax, rax, sizeof(rax));
+			WriteGuestFaultLog("pc: %s", pc);
+			WriteGuestFaultLog("rax target: %s", rax);
 		}
-		if (IsReadableRange(info->rsp, 32 * sizeof(uint64_t))) {
-			const auto* stack = reinterpret_cast<const uint64_t*>(info->rsp);
-			std::printf("stack:");
-			for (int i = 0; i < 32; i++) {
-				std::printf("%s %016" PRIx64, (i % 4 == 0) ? "\n " : "", stack[i]);
+		WriteGuestFaultLog("rax=%016" PRIx64 " rbx=%016" PRIx64 " rcx=%016" PRIx64 " rdx=%016" PRIx64,
+		                   info->rax, info->rbx, info->rcx, info->rdx);
+		WriteGuestFaultLog("rsi=%016" PRIx64 " rdi=%016" PRIx64 " rbp=%016" PRIx64 " rsp=%016" PRIx64,
+		                   info->rsi, info->rdi, info->rbp, info->rsp);
+		WriteGuestFaultLog("r8=%016" PRIx64 " r9=%016" PRIx64 " r10=%016" PRIx64 " r11=%016" PRIx64,
+		                   info->r8, info->r9, info->r10, info->r11);
+		WriteGuestFaultLog("r12=%016" PRIx64 " r13=%016" PRIx64 " r14=%016" PRIx64 " r15=%016" PRIx64,
+		                   info->r12, info->r13, info->r14, info->r15);
+		// RAGE's pointer-fixup helper uses INT 0x41 when a field is outside its guest mapping
+		// table. On that path, rax is the field value and r15 points at the field; log the
+		// object metadata and the TLS ranges that the helper searched before trapping.
+		auto read_diagnostic = [](uint64_t address, void* output, size_t size) {
+			if (output == nullptr || !IsReadableRange(address, size)) {
+				return false;
 			}
-			std::printf("\n");
+			std::memcpy(output, reinterpret_cast<const void*>(address), size);
+			return true;
+		};
+		uint8_t trap_bytes[2] {};
+		if (info->rax <= 0x10000 && read_diagnostic(info->exception_address, trap_bytes, sizeof(trap_bytes)) &&
+		    trap_bytes[0] == 0xcd && trap_bytes[1] == 0x41) {
+			uint64_t field_value = 0;
+			const bool field_read = read_diagnostic(info->r15, &field_value, sizeof(field_value));
+			uint8_t  object_kind = 0;
+			uint16_t count_48 = 0;
+			uint16_t count_4a = 0;
+			uint16_t count_4c = 0;
+			const bool object_fields_read =
+			    info->rbx <= UINT64_MAX - 0x4c &&
+			    read_diagnostic(info->rbx + 0x14, &object_kind, sizeof(object_kind)) &&
+			    read_diagnostic(info->rbx + 0x48, &count_48, sizeof(count_48)) &&
+			    read_diagnostic(info->rbx + 0x4a, &count_4a, sizeof(count_4a)) &&
+			    read_diagnostic(info->rbx + 0x4c, &count_4c, sizeof(count_4c));
+			WriteGuestFaultLog(
+			    "pointer-fixup: object=%016" PRIx64 " kind+14=%02x counts=%04x/%04x/%04x; "
+			    "field=%016" PRIx64 " value=%016" PRIx64 "%s",
+			    info->rbx, object_kind, count_48, count_4a, count_4c, info->r15, field_value,
+			    field_read ? "" : " (field unreadable)");
+			if (!object_fields_read) {
+				WriteGuestFaultLog("pointer-fixup object fields: unavailable");
+			}
+
+			const auto tcb = reinterpret_cast<uint64_t>(RuntimeLinker::GetThreadTcb());
+			uint64_t tls_context = 0;
+			uint64_t range_table = 0;
+			if (tcb < 0x40 || !read_diagnostic(tcb - 0x40, &tls_context, sizeof(tls_context)) ||
+			    tls_context == 0 || !read_diagnostic(tls_context, &range_table, sizeof(range_table)) ||
+			    range_table == 0) {
+				WriteGuestFaultLog("pointer-fixup TLS ranges: unavailable (tcb=%016" PRIx64
+				                   " context=%016" PRIx64 ")",
+				                   tcb, tls_context);
+			} else {
+				uint8_t range_count_a = 0;
+				uint8_t range_count_b = 0;
+				if (read_diagnostic(range_table, &range_count_a, sizeof(range_count_a)) &&
+				    range_table < UINT64_MAX &&
+				    read_diagnostic(range_table + 1, &range_count_b, sizeof(range_count_b))) {
+					const auto range_count = std::min<uint32_t>(
+					    static_cast<uint32_t>(range_count_a) + range_count_b, 16);
+					WriteGuestFaultLog(
+					    "pointer-fixup TLS ranges: tcb=%016" PRIx64 " context=%016" PRIx64
+					    " table=%016" PRIx64 " counts=%u+%u",
+					    tcb, tls_context, range_table, range_count_a, range_count_b);
+					for (uint32_t i = 0; i < range_count; i++) {
+						uint64_t range[3] {};
+						const uint64_t offset = 0x10 + static_cast<uint64_t>(i) * 0x18;
+						if (range_table > UINT64_MAX - offset ||
+						    !read_diagnostic(range_table + offset, range, sizeof(range))) {
+							WriteGuestFaultLog("pointer-fixup range[%u]: unreadable", i);
+							break;
+						}
+						WriteGuestFaultLog(
+						    "pointer-fixup range[%u]: guest=%016" PRIx64 " host=%016" PRIx64
+						    " size=%016" PRIx64,
+						    i, range[0], range[1], range[2]);
+					}
+				} else {
+					WriteGuestFaultLog("pointer-fixup TLS range counts: unreadable");
+				}
+			}
+		}
+		// Include the entry of the guest helper that contains the INT 0x41 trap. The previous
+		// 128-byte window started well inside that helper and did not show how its lookup target
+		// was produced.
+		constexpr uint64_t CodeBytesBeforePc = 0x700;
+		constexpr size_t   CodeBytesAfterPc  = 0x80;
+		constexpr size_t   FaultCodeBytes    = CodeBytesBeforePc + CodeBytesAfterPc;
+		if (info->exception_address >= CodeBytesBeforePc &&
+		    IsReadableRange(info->exception_address - CodeBytesBeforePc, FaultCodeBytes)) {
+			const auto* code = reinterpret_cast<const uint8_t*>(info->exception_address - CodeBytesBeforePc);
+			WriteGuestFaultLog("code (pc-0x700 .. pc+0x80, fault at byte 0x700):");
+			for (size_t i = 0; i < FaultCodeBytes; i += 16) {
+				char code_line[16 * 3 + 1] = {};
+				for (size_t j = 0; j < 16; j++) {
+					const auto offset = i + j;
+					std::snprintf(code_line + j * 3, sizeof(code_line) - j * 3,
+					              "%02x%s", code[offset], j == 15 ? "" : " ");
+				}
+				WriteGuestFaultLog(" %s%s", (i <= CodeBytesBeforePc &&
+				                                      CodeBytesBeforePc < i + 16) ? "> " : "  ",
+				                   code_line);
+			}
+		} else {
+			WriteGuestFaultLog("code bytes: unavailable");
+		}
+		// Frame pointers survive most guest faults, so walk them first; the raw words below still
+		// show up when the walk cannot (a guard page or a rewritten rbp).
+		void* frames[24] = {};
+		const int depth = WalkGuestStack(info->rbp, info->rsp, frames, static_cast<int>(std::size(frames)));
+		if (depth > 0) {
+			WriteGuestFaultLog("guest frames (rbp walk, innermost first):");
+			for (int i = 0; i < depth; i++) {
+				const auto return_address = reinterpret_cast<uint64_t>(frames[i]);
+				char frame[160];
+				DescribeGuestAddress(return_address, frame, sizeof(frame));
+				WriteGuestFaultLog(" [%d] %s", i, frame);
+				if (i < 4) {
+					WriteGuestReturnSiteLog(i, return_address);
+				}
+			}
+		}
+		{
+			constexpr int RAW_WORDS = 32;
+			char stack_line[1024];
+			size_t used = static_cast<size_t>(std::snprintf(stack_line, sizeof(stack_line),
+			                                                "stack (0x%016" PRIx64 "):", info->rsp));
+			for (int i = 0; i < RAW_WORDS; i++) {
+				if (used >= sizeof(stack_line)) break;
+				const auto addr = info->rsp + static_cast<uint64_t>(i) * sizeof(uint64_t);
+				if (!IsReadableRange(addr, sizeof(uint64_t))) {
+					const int written = std::snprintf(stack_line + used, sizeof(stack_line) - used,
+					                                  "%s<unreadable>", (i % 4 == 0) ? "\n " : " ");
+					if (written <= 0) break;
+					used += static_cast<size_t>(written);
+					continue;
+				}
+				const int written = std::snprintf(stack_line + used, sizeof(stack_line) - used,
+				                                  "%s%016" PRIx64, (i % 4 == 0) ? "\n " : " ",
+				                                  *reinterpret_cast<const uint64_t*>(addr));
+				if (written <= 0) break;
+				used += static_cast<size_t>(written);
+			}
+			WriteGuestFaultLog("%s", stack_line);
 		}
 		std::fflush(stdout);
 	}

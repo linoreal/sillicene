@@ -3,7 +3,9 @@
 #include "common/abi.h"
 #include "common/assert.h"
 #include "common/emulatorConfig.h"
+#include "common/discordPresence.h"
 #include "common/file.h"
+#include "common/hostStats.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
 #include "common/singleton.h"
@@ -12,6 +14,7 @@
 #include "common/systemInfo.h"
 #include "common/threads.h"
 #include "graphics/presentation/systemOverlay.h"
+#include "graphics/presentation/performanceOverlay.h"
 #include "graphics/presentation/window.h"
 #include "kernel/fileSystem.h"
 #include "kernel/memory.h"
@@ -25,15 +28,27 @@
 #include "loader/additionalContent.h"
 #include "loader/runtimeLinker.h"
 #include "loader/systemContent.h"
+#include "kytyBuildNumber.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <array>
 #include <filesystem>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 namespace Emulator {
 
-static void PrintSystemInfo() {
+static std::string FormatBytes(uint64_t bytes) {
+	return fmt::format("{:.1f} GiB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+}
+
+static void PrintSystemInfo(std::string_view title, std::string_view title_id,
+                            const std::filesystem::path& game_path) {
 	const Common::SystemInfo info = Common::GetSystemInfo();
+	Common::HostStatsSampler sampler;
+	const auto host = sampler.Sample();
 
 #if defined(__APPLE__)
 	static constexpr auto platform_name = "macOS";
@@ -45,14 +60,70 @@ static void PrintSystemInfo() {
 	static constexpr auto platform_name = "Unknown";
 #endif
 
-	LOGF("Build\n"
-	     "  version: %s\n\n"
-	     "Host\n"
-	     "  os:      %s\n"
-	     "  cpu:     %s\n"
-	     "  threads: %u\n\n",
-	     KYTY_BUILD_LABEL, platform_name, info.ProcessorName.c_str(),
-	     std::thread::hardware_concurrency());
+	static constexpr std::array<std::string_view, 14> logo {
+	    "         ----------------",
+	    "  +-----------------------------",
+	    "+------++++              ++++------+",
+	    "+---++                         ++---",
+	    "++++++++++                 +++++++++",
+	    "++++   +++                 +++   +++",
+	    "++++   +++       + ++      +++   +++",
+	    "++++   +++     +     ++    +++   +++",
+	    "++++   +++   ++       ++   +++   +++",
+	    "++++   +++   #+++    +++   +++   +++",
+	    "#++#   +++      +++++#     +++   #++",
+	    "#++#   #+#   ##   #    #   ++#   #+#",
+	    " #########     #######     #########",
+	    "  #######                #######",
+	};
+	std::string gpu = "unavailable";
+	for (const auto& line: Log::RecentLines(64)) {
+		for (const auto marker: {std::string_view("Select device: "), std::string_view("Vulkan device: ")}) {
+			const auto at = line.find(marker);
+			if (at != std::string::npos) {
+				gpu = line.substr(at + marker.size());
+				if (const auto end = gpu.find_first_of("\r\n"); end != std::string::npos)
+					gpu.resize(end);
+			}
+		}
+	}
+	std::string free_disk = "unavailable";
+	std::error_code space_error;
+	const auto disk = std::filesystem::space(game_path, space_error);
+	if (!space_error) free_disk = FormatBytes(disk.available);
+	const std::string unavailable = "unavailable";
+	std::vector<std::pair<std::string, std::string>> fields {
+	    {"sillicene", fmt::format("{}.{}", KYTY_VERSION, KYTY_BUILD_NUMBER)},
+	    {"KytyPS5 base", KYTY_GIT_VERSION},
+	    {"GPU", gpu},
+	    {"CPU", info.ProcessorName},
+	    {"RAM", host.system_memory_total ? FormatBytes(*host.system_memory_total) : unavailable},
+	    {"Free disk", free_disk},
+	    {"OS", platform_name},
+	    {"Threads", std::to_string(std::thread::hardware_concurrency())},
+	    {"Game", title.empty() ? unavailable : std::string(title)},
+	    {"Title ID", title_id.empty() ? unavailable : std::string(title_id)},
+	};
+	std::size_t label_width = 0;
+	for (const auto& field: fields) label_width = std::max(label_width, field.first.size());
+	const auto field_lines = [&](std::size_t index) {
+		return fmt::format("{:<{}}  {}", fields[index].first, label_width, fields[index].second);
+	};
+	std::string output = "\n";
+	const auto first_field = logo.size() > fields.size() ? (logo.size() - fields.size()) / 2 : 0;
+	for (std::size_t row = 0; row < logo.size(); ++row) {
+		output.append(logo[row]);
+		if (row >= first_field && row - first_field < fields.size()) {
+			output += "   " + field_lines(row - first_field);
+		}
+		output += '\n';
+	}
+	if (fields.size() > logo.size()) {
+		for (std::size_t index = logo.size(); index < fields.size(); ++index)
+			output += fmt::format("{}{}\n", std::string(logo[0].size() + 3, ' '), field_lines(index));
+	}
+	output += '\n';
+	Log::WriteToConsoleAndLog(output);
 }
 
 static void KytyClose() {
@@ -152,7 +223,6 @@ void Run(const RunOptions& options) {
 	Common::Subsystems subsystems(true);
 	Init(options.config, param_json, subsystems);
 
-	PrintSystemInfo();
 	std::string title_id;
 	Loader::SystemContentParamSfoGetString("TITLE_ID", &title_id);
 	if (title_id.empty()) {
@@ -162,9 +232,12 @@ void Run(const RunOptions& options) {
 			title_id = content_id.substr(7, 9);
 		}
 	}
-	if (!title_id.empty()) {
-		Log::WriteToConsoleAndLog(fmt::format("Title ID: {}\n", title_id));
-	}
+	std::string title_name;
+	Loader::SystemContentParamSfoGetString("TITLE", &title_name);
+	PrintSystemInfo(title_name, title_id, options.app0_dir);
+	Libs::Graphics::SetPerformanceOverlayGameName(title_name);
+	Libs::Graphics::SetPerformanceOverlayWatermark(options.watermark);
+	Common::DiscordPresence discord(options.discord, title_name);
 
 	int ok = atexit(KytyClose);
 	EXIT_NOT_IMPLEMENTED(ok != 0);

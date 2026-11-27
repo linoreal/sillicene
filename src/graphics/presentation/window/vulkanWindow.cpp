@@ -890,9 +890,9 @@ void WindowContext::CreateVulkan() {
 	Dlss::AppendExtensions(r.required_extensions, r.available_extensions, false);
 	VulkanCheckInstanceVersion();
 
-	const vk::ApplicationInfo app_info {.pApplicationName   = "Kyty",
+	const vk::ApplicationInfo app_info {.pApplicationName   = "sillicene",
 	                                    .applicationVersion = 1,
-	                                    .pEngineName        = "Kyty",
+	                                    .pEngineName        = "sillicene",
 	                                    .engineVersion      = 1,
 	                                    .apiVersion         = VULKAN_TARGET_API_VERSION};
 

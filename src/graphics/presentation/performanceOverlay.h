@@ -4,6 +4,7 @@
 #include "graphics/host_gpu/vulkanCommon.h"
 
 #include <cstdint>
+#include <string_view>
 
 namespace Libs::Graphics {
 
@@ -16,6 +17,8 @@ void PerformanceOverlayRecordFlip(uint32_t guest_width, uint32_t guest_height) n
 void               TogglePerformanceOverlay() noexcept;
 // Switches between the compact and the detailed panel, showing the panel if it was hidden.
 void TogglePerformanceOverlayDetails() noexcept;
+void SetPerformanceOverlayWatermark(std::string_view mode);
+void SetPerformanceOverlayGameName(std::string_view name);
 
 // Changes when the panel needs a repaint without a guest flip (toggled, or the guest stalled).
 [[nodiscard]] uint64_t PerformanceOverlayRevision() noexcept;

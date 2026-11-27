@@ -845,4 +845,22 @@ void CompleteLoad(void* native_context, size_t length, uint32_t value) {
 	context.Advance(length);
 }
 
+void AdvanceInstructionPointer(void* native_context, size_t length) {
+	if (native_context == nullptr) {
+		return;
+	}
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+	Context context {static_cast<PCONTEXT>(native_context)};
+#elif defined(__APPLE__)
+	auto* saved_context = static_cast<ucontext_t*>(native_context);
+	if (saved_context->uc_mcontext == nullptr) {
+		return;
+	}
+	Context context {saved_context};
+#else
+	Context context {static_cast<ucontext_t*>(native_context)};
+#endif
+	context.Advance(length);
+}
+
 } // namespace Loader::X64InstructionEmulator

@@ -1,6 +1,7 @@
 #include "graphics/shader/recompiler/ir/passes/ResourceTracking.h"
 
 #include "common/assert.h"
+#include "kytyBuildNumber.h"
 #include "graphics/shader/recompiler/ir/ShaderIR.h"
 #include "graphics/shader/recompiler/ir/passes/DeadCodeElimination.h"
 #include "graphics/shader/recompiler/ir/passes/SrtWalker.h"
@@ -614,6 +615,7 @@ private:
 	struct ResolvedHandle {
 		const Inst* handle;
 		uint32_t pc;
+		bool sample_adjust;
 		DescriptorSource source;
 		Value planning_handle;
 	};
@@ -828,7 +830,7 @@ private:
 	void MakeSource(const Inst& handle, uint32_t width, bool sampler, bool sample_adjust,
 	                uint32_t base_reg, DescriptorSource& descriptor, uint32_t pc) {
 		const auto resolved = std::ranges::find_if(m_resolved_handles, [&](const auto& entry) {
-			return entry.handle == &handle && entry.pc == pc;
+			return entry.handle == &handle && entry.pc == pc && entry.sample_adjust == sample_adjust;
 		});
 		if (resolved != m_resolved_handles.end()) {
 			descriptor = resolved->source;
@@ -853,7 +855,7 @@ private:
 			// Border color and its table index are unused unless a clamp axis selects border mode.
 			descriptor.dwords[3] = Value(0u);
 		}
-		m_resolved_handles.push_back({&handle, pc, descriptor, {}});
+		m_resolved_handles.push_back({&handle, pc, sample_adjust, descriptor, {}});
 	}
 
 	uint32_t ScalarReadBase(const Inst& read) const {
@@ -3315,8 +3317,14 @@ private:
 		uint32_t table_stride = 0;
 		uint32_t table_immediate = 0;
 		if (!MatchDescriptorReads(handle, descriptor, plan, key, table_offset,
-		                          table_stride, table_immediate) ||
-		    !MakeRuntimeTableSource(*plan.reads[0], table_source)) return false;
+		                          table_stride, table_immediate)) {
+			if (sampler) m_sampler_plan_rejection = "descriptor reads did not match one affine table";
+			return false;
+		}
+		if (!MakeRuntimeTableSource(*plan.reads[0], table_source)) {
+			if (sampler) m_sampler_plan_rejection = "table buffer descriptor was not runtime-valid";
+			return false;
+		}
 		DescriptorSource material_source;
 		DescriptorSource::IndirectDescriptor indirect;
 		indirect.table_offset = table_offset;
@@ -3426,16 +3434,40 @@ private:
 			}
 			if ((table_offset & 3u) != 0u) return false;
 		} else {
-			// Keep the GPU selector and descriptor reads, and preserve the proven scalar
-			// offset domain within the bounded image table.
-			if (sampler || plan.split_offsets) return false;
+			// Keep the GPU selector and descriptor reads, preserving the scalar offset
+			// domain within the table. Sampler snapshots can enumerate this same bounded
+			// buffer table and map each byte key to its matching S# descriptor.
+			if (sampler) {
+				// MatchDescriptorReads has already proved that all four DWORD reads use
+				// the same key and table and occupy consecutive byte offsets. split_offsets
+				// is expected here: each DWORD of a sampler naturally has its own +4 offset.
+				// The materializer can map starts at four-byte granularity, including
+				// overlapping sampler records. Don't impose a 16-byte row stride here.
+				if (table_stride < 4u || (table_stride & 3u) != 0u ||
+				    (table_offset & 3u) != 0u) {
+					m_sampler_plan_rejection = fmt::format(
+					    "table geometry rejected: stride={} table_offset={} split_offsets={}",
+					    table_stride, table_offset, plan.split_offsets);
+					return false;
+				}
+				if (!std::ranges::all_of(handle.Uses(), [](const Use& use) {
+					    return use.user->GetOpcode() == ValueOpcode::ImageSampleRaw;
+				    })) {
+					m_sampler_plan_rejection = "sampler has a non-ImageSampleRaw consumer";
+					return false;
+				}
+				plan.table_read = plan.reads[0];
+				indirect.table_scalar = true;
+				plan.retain_reads = true;
+			} else {
+			if (plan.split_offsets) return false;
 			bool shared_selector = false;
 			if (!plan.table_indexed) {
 				for (const auto& owner: m_indirect_descriptors) {
 					const auto& selected = *m_sources[owner.source].indirect_descriptor;
 					if (!selected.selector || !EquivalentValue(m_program, key, owner.key) ||
 					    !std::ranges::all_of(handle.Uses(), [&](const Use& target) {
-						    const auto target_active = AccessPredicate(target, false);
+							const auto target_active = AccessPredicate(target, sampler);
 						    return !target_active.IsEmpty() &&
 						        std::ranges::any_of(owner.handle->Uses(), [&](const Use& witness) {
 							        const auto owner_active = AccessPredicate(witness,
@@ -3474,6 +3506,7 @@ private:
 				}
 			}
 			plan.retain_reads = true;
+			}
 		}
 
 		if (plan.retain_reads) plan.reads.fill(nullptr);
@@ -3799,7 +3832,8 @@ private:
 		if (guard.IsEmpty() ? !HasActiveLane(lane.Arg(1), lane.Parent())
 		                    : !Implies(guard, lane.Arg(1))) return {};
 		auto result = FiniteSelectorDomain(lane.Arg(0), lane.Arg(1));
-		if (result.maximum == UINT32_MAX) result.maximum = PossibleU32Bits(lane.Arg(0));
+		if (result.maximum == UINT32_MAX)
+			result.maximum = PossibleU32Bits(ActiveValue(lane.Arg(0), lane.Arg(1)));
 		return result;
 	}
 
@@ -4119,6 +4153,7 @@ private:
 				const auto plan_handle = [&](Value value, uint32_t width, uint32_t base, bool sampler) {
 					auto* handle = value.Resolve().TryInstruction();
 					if (handle == nullptr || FindIndirectDescriptor(*handle) != nullptr) return;
+					if (sampler) m_sampler_plan_rejection.clear();
 					DescriptorSource descriptor;
 					MakeSource(*handle, width, sampler, false, base, descriptor, flags.pc);
 					uint32_t bad_dword = 0;
@@ -4147,10 +4182,14 @@ private:
 								Fail(flags.pc, "shared descriptor read has incompatible keys");
 						}
 						m_indirect_descriptors.push_back(std::move(plan));
+					} else if (sampler && m_sampler_plan_rejection.empty()) {
+						m_sampler_plan_rejection = "nested, finite, and table planners found no supported shape";
 					}
 				};
-				if (inst.GetOpcode() == ValueOpcode::ImageSampleRaw &&
-				    (memory.image_sample_flags & Decoder::ImageSampleFlagAdjust) == 0u) {
+				if (inst.GetOpcode() == ValueOpcode::ImageSampleRaw) {
+					// Plan against raw S# words. Sample-adjust canonicalization is applied
+					// when collecting the final sampler, but can erase the ReadConstBuffer
+					// provenance needed to recognize a dynamically indexed table.
 					plan_handle(inst.Arg(1), 4u, memory.sampler * 4u, true);
 				}
 				plan_handle(inst.Arg(0), IndirectBufferAccess(inst) ? 4u : 8u,
@@ -4175,8 +4214,48 @@ private:
 			                [](Value word) { return word.Resolve().GetType() == Type::U32; })) {
 				return false;
 			}
-			Fail(pc, fmt::format("{} dword {} is not a valid runtime value",
-			                     ValueOpcodeName(expected), bad_dword));
+			unsigned remaining = 40;
+			const auto describe = [&](const auto& self, Value word, unsigned depth) -> std::string {
+				if (remaining == 0 || depth == 0) return "...";
+				--remaining;
+				word = word.Resolve();
+				const auto* inst = word.TryInstruction();
+				if (inst == nullptr) return word.IsImmediate() ? "Immediate" : "Unavailable";
+				std::string chain(ValueOpcodeName(inst->GetOpcode()));
+				if (inst->NumArgs() == 0) return chain;
+				chain += '(';
+				for (size_t i = 0; i < inst->NumArgs() && remaining != 0; ++i) {
+					if (i != 0) chain += ", ";
+					chain += self(self, inst->Arg(i), depth - 1);
+				}
+				chain += ')';
+				return chain;
+			};
+			std::string consumers;
+			for (const auto& use: handle->Uses()) {
+				const auto op = use.user->GetOpcode();
+				if (ImageOpcodeInfoOf(op).access == ImageAccess::None) continue;
+				if (!consumers.empty()) consumers += ", ";
+				consumers += fmt::format("{}@0x{:04x}", ValueOpcodeName(op),
+				                         use.user->Flags<MemoryFlags>().pc);
+			}
+			if (consumers.empty()) consumers = "none";
+			std::string descriptor_shape = fmt::format("{} dwords, {} uses", descriptor.dword_count,
+			                                            handle->Uses().size());
+			if (expected == ValueOpcode::GetSamplerResource) {
+				descriptor_shape += fmt::format(", sampler table candidates={}",
+				    std::ranges::count_if(handle->Uses(), [](const Use& use) {
+					    return use.user->GetOpcode() == ValueOpcode::ImageSampleRaw;
+				    }));
+			}
+				if (expected == ValueOpcode::GetSamplerResource && !m_sampler_plan_rejection.empty()) {
+					descriptor_shape += fmt::format(", planner rejected: {}", m_sampler_plan_rejection);
+				}
+				Fail(pc, fmt::format("build={} {} dword {} is not a valid runtime value; SGPR {}; descriptor {}; consumers: {}; chain: {}",
+			                     KYTY_BUILD_NUMBER, ValueOpcodeName(expected), bad_dword,
+			                     base_reg + bad_dword, descriptor_shape,
+			                     consumers,
+			                     describe(describe, descriptor.dwords[bad_dword], 7)));
 		}
 		source = InternSource(descriptor);
 		return true;
@@ -4534,6 +4613,7 @@ private:
 	std::vector<IndirectDescriptorPlan>             m_indirect_descriptors;
 	std::map<const Inst*, Value>              m_descriptor_values;
 	mutable std::unordered_map<const Inst*, bool>   m_loop_proofs; // By loop-bound comparison.
+	std::string                                 m_sampler_plan_rejection;
 	bool                                       m_shader_writes = false;
 };
 

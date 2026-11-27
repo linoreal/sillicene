@@ -809,6 +809,19 @@ int KYTY_SYSV_ABI AgcFuseShaderHalves(Shader* fused_result, const Shader* front,
 
 static constexpr int AGC_ERROR_INVALID_PACKET = static_cast<int>(0x8a6c000cu);
 
+int KYTY_SYSV_ABI AgcAcquireMemSetEngine(uint32_t* cmd, uint32_t engine) {
+	PRINT_NAME();
+
+	// The native helper patches the engine bit only on an ACQUIRE_MEM type-3 packet.
+	if (cmd == nullptr || (cmd[0] >> 30u) != 3u ||
+	    ((cmd[0] >> 8u) & 0xffu) != Pm4::IT_ACQUIRE_MEM) {
+		return AGC_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & 0x7fffffffu) | (engine << 31u);
+	return OK;
+}
+
 enum class RegIndirectPacket : uint32_t {
 	Cx,
 	Sh,
@@ -2860,6 +2873,14 @@ uint64_t KYTY_SYSV_ABI AgcDcbEventWriteGetSize(uint8_t event_type) {
 	return (event_type & 0xfeu) == 0x38u ? 16u : 8u;
 }
 
+uint64_t KYTY_SYSV_ABI AgcDcbAtomicMemGetSize() {
+	return 9 * sizeof(uint32_t);
+}
+
+uint64_t KYTY_SYSV_ABI AgcAcbAtomicMemGetSize() {
+	return AgcDcbAtomicMemGetSize();
+}
+
 uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
                                          const volatile void* /*address*/) {
 	if (buf == nullptr) {
@@ -2876,6 +2897,10 @@ uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
 	cmd[1] = (static_cast<uint32_t>(event_type) & 0x3fu) | (event_type == 7u ? 0x400u : 0u);
 
 	return cmd;
+}
+
+uint64_t KYTY_SYSV_ABI AgcAcbEventWriteGetSize() {
+	return 2 * sizeof(uint32_t);
 }
 
 uint32_t* KYTY_SYSV_ABI AgcDcbAcquireMem(CommandBuffer* buf, uint8_t engine, uint32_t cb_db_op,
@@ -3011,6 +3036,10 @@ uint32_t* KYTY_SYSV_ABI AgcAcbRewind(CommandBuffer* buf, uint8_t initial_state, 
 		cmd[1] |= (static_cast<uint32_t>(offload & 0x1u) << 24u);
 	}
 	return cmd;
+}
+
+uint64_t KYTY_SYSV_ABI AgcAcbRewindGetSize() {
+	return AgcDcbRewindGetSize();
 }
 
 uint32_t* KYTY_SYSV_ABI AgcAcbMemSemaphore(CommandBuffer* buf, const volatile void* address,
@@ -3201,6 +3230,10 @@ uint32_t* KYTY_SYSV_ABI AgcDcbStallCommandBufferParser(CommandBuffer* buf) {
 	cmd[1] = 0;
 
 	return cmd;
+}
+
+uint64_t KYTY_SYSV_ABI AgcDcbStallCommandBufferParserGetSize() {
+	return 2 * sizeof(uint32_t);
 }
 
 uint32_t* KYTY_SYSV_ABI AgcDcbCopyData(CommandBuffer* buf, uint8_t dst, uint8_t dst_cache_policy,

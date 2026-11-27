@@ -239,8 +239,18 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
 	                                         Common::DebugCounters::Peak::ShaderCompileNs);
 	const auto profile = SpirvProfile(m_graphics);
 	options.profile    = &profile;
+	const auto compile_started = std::chrono::steady_clock::now();
+	std::printf("Shader compile begin: stage=%s hash=%016llx\n",
+	            ShaderRecompiler::StageName(key.stage), static_cast<unsigned long long>(key.hash));
+	std::fflush(stdout);
 	auto result = ShaderRecompiler::CompileProgram(std::move(translated), options,
 	                                               program.specialization, push_data);
+	std::printf("Shader translate end: stage=%s hash=%016llx words=%zu ms=%.3f\n",
+	            ShaderRecompiler::StageName(key.stage), static_cast<unsigned long long>(key.hash),
+	            result.spirv.size(),
+	            std::chrono::duration<double, std::milli>(
+	                std::chrono::steady_clock::now() - compile_started).count());
+	std::fflush(stdout);
 	auto info = std::move(result.program).TakeCompiledInfo();
 
 	// The same inputs give the same module id across runs.
@@ -262,6 +272,30 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
 	    .function_code  = {function_code.begin(), function_code.end()},
 	});
 	m_compiled[static_cast<size_t>(key.stage)]++;
+	switch (key.stage) {
+	case ShaderType::Vertex:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderVertex);
+		break;
+	case ShaderType::Pixel:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderPixel);
+		break;
+	case ShaderType::Compute:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderCompute);
+		break;
+	case ShaderType::Mesh:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderGeometry);
+		break;
+	case ShaderType::Local:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderLocal);
+		break;
+	case ShaderType::TessellationControl:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderHull);
+		break;
+	case ShaderType::TessellationEvaluation:
+		Common::DebugCounters::Add(Common::DebugCounters::Counter::ShaderDomain);
+		break;
+	case ShaderType::Unknown: break;
+	}
 	// Guest geometry shaders are compiled through the host mesh stage.
 	std::printf("Shaders: VS %u | PS %u | CS %u | GS %u | LS %u | HS %u | TES %u\n",
 	            m_compiled[static_cast<size_t>(ShaderType::Vertex)],
@@ -1036,7 +1070,15 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 		Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::PipelinesCreated,
 		                                         Common::DebugCounters::Counter::PipelineCreateNs,
 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
+		const auto started = std::chrono::steady_clock::now();
+		std::printf("Compute pipeline begin: id=%016llx\n", static_cast<unsigned long long>(module.id));
+		std::fflush(stdout);
 		CreatePipelineInternal(m_graphics, pipeline, module, m_driver_cache);
+		std::printf("Compute pipeline end: id=%016llx ms=%.3f\n",
+		            static_cast<unsigned long long>(module.id),
+		            std::chrono::duration<double, std::milli>(
+		                std::chrono::steady_clock::now() - started).count());
+		std::fflush(stdout);
 	}
 	CheckpointDriverCache();
 

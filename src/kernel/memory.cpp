@@ -183,6 +183,7 @@ static std::shared_mutex    g_memory_state_mutex;
 
 enum class VirtualRangeType {
 	Reserved,
+	Prt,
 	PoolReserved,
 	Direct,
 	Flexible,
@@ -193,7 +194,8 @@ enum class VirtualRangeType {
 };
 
 static bool IsReservedRangeType(VirtualRangeType type) {
-	return type == VirtualRangeType::Reserved || type == VirtualRangeType::PoolReserved;
+	return type == VirtualRangeType::Reserved || type == VirtualRangeType::Prt ||
+	       type == VirtualRangeType::PoolReserved;
 }
 
 static bool IsPooledRangeType(VirtualRangeType type) {
@@ -954,7 +956,8 @@ static bool SelfTestSub64SharedPlaceholderAlias() {
 #endif
 }
 
-static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size);
+static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size,
+                                        VirtualRangeType type = VirtualRangeType::Reserved);
 
 void Initialize() {
 	const auto params = Loader::SystemContentGetMemoryParams();
@@ -1509,11 +1512,12 @@ uint64_t PooledMemory::Available() {
 }
 
 // The ABI entry points and batch operations hold g_memory_operation_mutex.
-static bool IsReservedSpan(uint64_t start, uint64_t size) {
+static bool IsReservedSpan(uint64_t start, uint64_t size,
+                           VirtualRangeType expected = VirtualRangeType::Reserved) {
 	std::vector<VirtualRanges::Range> ranges;
 	return g_virtual_ranges->QuerySpan(start, size, &ranges) &&
 	       std::all_of(ranges.begin(), ranges.end(),
-	                   [](const auto& range) { return range.type == VirtualRangeType::Reserved; });
+	                   [expected](const auto& range) { return range.type == expected; });
 }
 
 static int MapFlexibleMemory(void** addr_in_out, size_t len, int prot, int flags,
@@ -1780,6 +1784,7 @@ static void UnmapMemoryOwner(const VirtualRanges::Range& range, bool keep_pool_r
 	bool       unmapped = false;
 	switch (range.type) {
 		case VirtualRangeType::Reserved:
+		case VirtualRangeType::Prt:
 		case VirtualRangeType::PoolReserved:
 			unmapped = g_guest_address_space->ContainsFree(vaddr, len);
 			break;
@@ -1895,7 +1900,7 @@ static bool IsAmmMemoryRange(uint64_t vaddr, size_t size) {
 int MapPrtMemory(uint64_t vaddr, size_t size) {
 	std::lock_guard<std::recursive_mutex> memory_operation_lock(g_memory_operation_mutex);
 	if (!IsAmmMemoryRange(vaddr, size)) return KERNEL_ERROR_EINVAL;
-	return ReplaceFixedRangeWithReserved(vaddr, size);
+	return ReplaceFixedRangeWithReserved(vaddr, size, VirtualRangeType::Prt);
 }
 
 int UnmapAmmMemory(uint64_t vaddr, size_t size) {
@@ -2363,7 +2368,7 @@ int KYTY_SYSV_ABI KernelMapDirectMemory2(void** addr, size_t len, int type, int 
 	return MapDirectMemory(addr, len, prot, flags, direct_memory_start, alignment, "", type);
 }
 
-int MapAutomaticMemory(uint64_t vaddr, size_t size, int type, int prot) {
+int MapAutomaticMemory(uint64_t vaddr, size_t size, int type, int prot, bool require_prt) {
 	std::lock_guard<std::recursive_mutex> memory_operation_lock(g_memory_operation_mutex);
 	constexpr uint64_t                    page_size = 0x4000;
 	if (!IsAmmMemoryRange(vaddr, size)) return KERNEL_ERROR_EINVAL;
@@ -2375,14 +2380,17 @@ int MapAutomaticMemory(uint64_t vaddr, size_t size, int type, int prot) {
 	if ((prot & PROT_CPU_EXEC) != 0) {
 		return KERNEL_ERROR_EACCES;
 	}
+	if (require_prt && !IsReservedSpan(vaddr, size, VirtualRangeType::Prt)) {
+		return KERNEL_ERROR_EACCES;
+	}
 	PhysicalMemory::PhysicalRanges ranges;
 	{
 		std::lock_guard state(g_memory_state_mutex);
 		if (!g_physical_memory->ReserveAutomatic(size, &ranges)) {
-			return KERNEL_ERROR_EAGAIN;
+			return require_prt ? AMM_ERROR_OUT_OF_PA_PAGES : KERNEL_ERROR_EAGAIN;
 		}
 	}
-	const int result = ReplaceFixedRangeWithReserved(vaddr, size);
+	const int result = require_prt ? OK : ReplaceFixedRangeWithReserved(vaddr, size);
 	if (result != OK) {
 		std::lock_guard state(g_memory_state_mutex);
 		g_physical_memory->RestoreAutomatic(ranges);
@@ -2405,7 +2413,7 @@ int RemapIntoPrtMemory(uint64_t prt_vaddr, uint64_t old_vaddr, size_t size, int 
 	if (!IsAmmMemoryRange(prt_vaddr, size) || !IsAmmMemoryRange(old_vaddr, size)) {
 		return KERNEL_ERROR_EINVAL;
 	}
-	if (!IsReservedSpan(prt_vaddr, size)) {
+	if (!IsReservedSpan(prt_vaddr, size, VirtualRangeType::Prt)) {
 		return KERNEL_ERROR_EACCES;
 	}
 	std::vector<VirtualRanges::Range> ranges;
@@ -2516,7 +2524,7 @@ int KYTY_SYSV_ABI KernelQueryMemoryProtection(void* addr, void** start, void** e
 }
 
 // Validation precedes the first unmap; failing after it is an emulator fault.
-static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size) {
+static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size, VirtualRangeType type) {
 	std::vector<VirtualRanges::Range> ranges;
 	g_virtual_ranges->QueryFragments(start, size, &ranges);
 	if (!g_guest_address_space->Owns(start, size) ||
@@ -2525,7 +2533,7 @@ static int ReplaceFixedRangeWithReserved(uint64_t start, uint64_t size) {
 		return KERNEL_ERROR_EINVAL;
 	}
 	UnmapMemoryOwners(ranges, [&] {
-		EXIT_IF(!g_virtual_ranges->Add(start, size, 0, 0, 0, VirtualRangeType::Reserved, "anon"));
+		EXIT_IF(!g_virtual_ranges->Add(start, size, 0, 0, 0, type, "anon"));
 	});
 	return OK;
 }
@@ -2710,7 +2718,7 @@ int KYTY_SYSV_ABI KernelVirtualQuery(const void* addr, int flags, VirtualQueryIn
 	if (!g_virtual_ranges->Query(vaddr, flags, &candidate)) {
 		return KERNEL_ERROR_EACCES;
 	}
-	const bool prt = IsInPrtAperture(vaddr);
+	const bool prt = candidate.type == VirtualRangeType::Prt || IsInPrtAperture(vaddr);
 	state.unlock();
 
 	std::memset(info, 0, sizeof(VirtualQueryInfo));

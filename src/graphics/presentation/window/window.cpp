@@ -19,6 +19,7 @@
 #include "graphics/presentation/systemOverlay.h"
 #include "graphics/presentation/window/hostInput.h"
 #include "graphics/presentation/window/windowInternal.h"
+#include "kytyBuildNumber.h"
 #include "kytyGitVersion.h"
 #include "libs/controller.h"
 #include "loader/systemContent.h"
@@ -832,6 +833,11 @@ static void WindowCreate(WindowContext& context) {
 	if (context.window == nullptr) {
 		EXIT("%s\n", SDL_GetError());
 	}
+	// Make the game window visible explicitly. This also keeps startup behavior
+	// consistent across SDL video backends that may defer showing new windows.
+	if (!SDL_ShowWindow(context.window)) {
+		EXIT("SDL_ShowWindow failed: %s\n", SDL_GetError());
+	}
 
 	RefreshDisplayLuminance(context.window);
 	SDL_SetWindowPosition(context.window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
@@ -973,11 +979,12 @@ void WindowContext::UpdateTitle(uint64_t frame_num, double current_fps) {
 	    Loader::SystemContentParamSfoGetString("APP_VER", app_ver, sizeof(app_ver));
 	static const std::string processor_name = Common::GetSystemInfo().ProcessorName;
 
-	static constexpr auto build_type = KYTY_BUILD == KYTY_BUILD_DEBUG ? "Debug" : "Release";
+	static constexpr auto revision = std::string_view(KYTY_GIT_REVISION).substr(0, 7);
 
 	const auto* device_name = graphic_ctx.GetPhysicalDeviceProperties().deviceName.data();
 	auto text = fmt::format(
-	    "[{} | {}] {}{}{}{}{}{}[{}] [{}], frame: {}, fps: {:.0f}", KYTY_BUILD_LABEL, build_type,
+	    "sillicene {}.{}-{} | {}{}{}{}{}{}[{}] [{}], frame: {}, fps: {:.0f}",
+	    KYTY_VERSION, KYTY_BUILD_NUMBER, revision,
 	    (has_title ? title : ""), (has_title ? ", " : ""), (has_title_id ? title_id : ""),
 	    (has_title_id ? ", " : ""), (has_app_ver ? app_ver : ""), (has_app_ver ? " " : ""),
 	    device_name, processor_name, frame_num, current_fps);

@@ -5,7 +5,9 @@
 
 #include <fmt/color.h>
 #include <fmt/printf.h>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace Log {
 
@@ -25,6 +27,9 @@ inline constexpr const char* RelaunchedVariable = "KYTY_RELAUNCHED";
 
 bool IsSilent();
 void Write(fmt::text_style style, std::string_view text);
+// The last lines written, oldest first. They are kept even when the log itself is silent, so the
+// overlay can show the tail that led to the current state.
+std::vector<std::string> RecentLines(size_t max_count);
 // Also shown on the console when the log goes to a file or nowhere.
 void WriteToConsoleAndLog(std::string_view text);
 

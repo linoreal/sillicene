@@ -554,8 +554,8 @@ void OpenXrInit() {
 	}
 	const char*          extensions[] = {XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
 	XrInstanceCreateInfo info {XR_TYPE_INSTANCE_CREATE_INFO};
-	std::strcpy(info.applicationInfo.applicationName, "KytyPS5");
-	std::strcpy(info.applicationInfo.engineName, "Kyty");
+	std::strcpy(info.applicationInfo.applicationName, "sillicene");
+	std::strcpy(info.applicationInfo.engineName, "sillicene");
 	info.applicationInfo.apiVersion = XR_API_VERSION_1_0;
 	info.enabledExtensionCount      = 1;
 	info.enabledExtensionNames      = extensions;

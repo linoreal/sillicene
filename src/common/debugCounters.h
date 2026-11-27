@@ -23,6 +23,15 @@ enum class Counter {
 	GpuFaults, // Guest writes to GPU-tracked memory.
 	ShadersCompiled,
 	ShaderCompileNs,
+	// Per-stage totals, matching the "Shaders: VS .. | PS .." boot line. Guest geometry
+	// shaders are compiled through the host mesh stage, so ShaderGeometry is the GS column.
+	ShaderVertex,
+	ShaderPixel,
+	ShaderCompute,
+	ShaderGeometry,
+	ShaderLocal,
+	ShaderHull,
+	ShaderDomain,
 	PipelinesCreated,
 	PipelineCreateNs,
 	// Caches.

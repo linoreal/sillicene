@@ -1,4 +1,3 @@
-
 find_package(Qt6 6.8 COMPONENTS Concurrent Network Widgets REQUIRED)
 add_subdirectory("${KYTY_SOURCE_DIR}/updater" "${CMAKE_CURRENT_BINARY_DIR}/updater")
 
@@ -14,19 +13,25 @@ file(GLOB launcher_forms
 	"forms/*.ui"
 )
 
-add_executable(launcher WIN32
+set(launcher_sources
 	${launcher_src}
 	${launcher_forms}
 	resources.qrc
 )
 
+if(WIN32)
+	enable_language(RC)
+	# Embed the brand artwork so Explorer and the taskbar show it too.
+	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/icons/sillicene.rc.in"
+		"${CMAKE_CURRENT_BINARY_DIR}/sillicene.rc" @ONLY)
+	list(APPEND launcher_sources "${CMAKE_CURRENT_BINARY_DIR}/sillicene.rc")
+endif()
+
+add_executable(launcher WIN32 ${launcher_sources})
+
 
 target_link_libraries(launcher Qt6::Concurrent Qt6::Network Qt6::Widgets Vulkan::Headers SDL3::SDL3-static
 	LibAtrac9 kyty_git_version common FFmpeg::ffmpeg)
-if(LINUX)
-	find_package(Qt6 COMPONENTS DBus REQUIRED)
-	target_link_libraries(launcher Qt6::DBus)
-endif()
 if(WIN32)
 target_link_libraries(launcher setupapi)
 endif()
@@ -58,9 +63,6 @@ target_include_directories(launcher_cheat_tests PRIVATE "${CMAKE_CURRENT_SOURCE_
 set_target_properties(launcher_cheat_tests PROPERTIES AUTOMOC ON)
 
 if(WIN32 AND NOT KYTY_CLANG_CL)
-	set_target_properties(launcher PROPERTIES LINK_FLAGS "${KYTY_LD_OPTIONS}")
-elseif(LINUX)
-	# Use the same linker as kyty_emulator.
 	set_target_properties(launcher PROPERTIES LINK_FLAGS "${KYTY_LD_OPTIONS}")
 endif()
 
@@ -97,55 +99,11 @@ if(WIN32)
 	)
 endif()
 
-set(launcher_name "kyty_launcher")
-if(APPLE)
-	set(launcher_name "KytyPS5")
-endif()
-
+set(launcher_name "sillicene_launcher")
 set_target_properties(launcher PROPERTIES OUTPUT_NAME ${launcher_name})
 
-if(APPLE)
-	# macOS bundle: KytyPS5.app with launcher as main executable and
-	# kyty_emulator as helper inside Contents/MacOS. MoltenVK is found
-	# next to a flat executable or in the bundle's Contents/Frameworks;
-	# no rpath fixup is needed because SDL loads it by absolute path.
-	# Qt deployment (Frameworks + plugins) is handled by macdeployqt.
-	set_target_properties(launcher PROPERTIES
-		MACOSX_BUNDLE TRUE
-		MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
-		INSTALL_RPATH "@executable_path/../Frameworks"
-		BUILD_WITH_INSTALL_RPATH TRUE
-	)
-endif()
-
-install(TARGETS launcher
-	BUNDLE DESTINATION .
-	RUNTIME DESTINATION .)
-
-if(APPLE)
-	install(TARGETS kyty_emulator DESTINATION "KytyPS5.app/Contents/MacOS")
-	install(TARGETS kyty_updater DESTINATION "KytyPS5.app/Contents/MacOS")
-	install(FILES "${KYTY_TROPHY_UNLOCK_SOUND}" DESTINATION "KytyPS5.app/Contents/Resources/assets/sounds")
-	install(FILES ${KYTY_NOTO_SANS_FONTS} DESTINATION "KytyPS5.app/Contents/Resources/assets/fonts")
-	install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/cursors" DESTINATION "KytyPS5.app/Contents/Resources/assets")
-	# Deploy and ad-hoc sign the Qt frameworks and plugins in the bundle.
-	find_program(KYTY_MACDEPLOYQT NAMES macdeployqt PATHS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
-	if(NOT KYTY_MACDEPLOYQT)
-		message(FATAL_ERROR "Could not find macdeployqt")
-	endif()
-	install(CODE "
-		execute_process(COMMAND \"${KYTY_MACDEPLOYQT}\" \"\${CMAKE_INSTALL_PREFIX}/KytyPS5.app\"
-			-codesign=-
-			RESULT_VARIABLE _kyty_deploy_result)
-		if(NOT _kyty_deploy_result EQUAL 0)
-			message(FATAL_ERROR \"macdeployqt failed with \${_kyty_deploy_result}\")
-		endif()
-	")
-endif()
-
-if(NOT APPLE)
-	install(TARGETS kyty_updater RUNTIME DESTINATION .)
-endif()
+install(TARGETS launcher RUNTIME DESTINATION .)
+install(TARGETS kyty_updater RUNTIME DESTINATION .)
 
 if(WIN32)
     install(CODE "
@@ -158,65 +116,6 @@ if(WIN32)
 				--no-translations
     		)
     ")
-elseif(LINUX)
-	# Bundle the Qt runtime and plugins.
-	set_target_properties(launcher PROPERTIES
-		INSTALL_RPATH "$ORIGIN/lib"
-		BUILD_WITH_INSTALL_RPATH FALSE
-		LINK_FLAGS "${KYTY_LD_OPTIONS} -Wl,--disable-new-dtags")
-
-	# Support distribution and official Qt layouts.
-	get_target_property(kyty_qt_core_lib Qt6::Core IMPORTED_LOCATION_RELEASE)
-	if(NOT kyty_qt_core_lib)
-		get_target_property(kyty_qt_core_lib Qt6::Core IMPORTED_LOCATION)
-	endif()
-	get_filename_component(kyty_qt_libdir "${kyty_qt_core_lib}" DIRECTORY)
-
-	set(kyty_qt_plugins_dir "")
-	foreach(kyty_candidate
-			"${kyty_qt_libdir}/qt6/plugins"
-			"${kyty_qt_libdir}/../plugins"
-			"${Qt6_DIR}/../../../plugins")
-		if(IS_DIRECTORY "${kyty_candidate}/platforms")
-			get_filename_component(kyty_qt_plugins_dir "${kyty_candidate}" ABSOLUTE)
-			break()
-		endif()
-	endforeach()
-
-	if(kyty_qt_plugins_dir)
-		message(STATUS "Qt plugins for launcher deployment: ${kyty_qt_plugins_dir}")
-		set(kyty_qt_plugin_files "")
-		foreach(kyty_qt_plugin platforms tls imageformats xcbglintegrations wayland-shell-integration)
-			if(IS_DIRECTORY "${kyty_qt_plugins_dir}/${kyty_qt_plugin}")
-				file(GLOB kyty_qt_plugin_group
-					"${kyty_qt_plugins_dir}/${kyty_qt_plugin}/*.so"
-					"${kyty_qt_plugins_dir}/${kyty_qt_plugin}/*.so.*")
-				list(APPEND kyty_qt_plugin_files ${kyty_qt_plugin_group})
-				install(DIRECTORY "${kyty_qt_plugins_dir}/${kyty_qt_plugin}" DESTINATION "plugins")
-			endif()
-		endforeach()
-		install(CODE "
-			set(kyty_plugin_files \"${kyty_qt_plugin_files}\")
-			file(GET_RUNTIME_DEPENDENCIES
-				EXECUTABLES \"${CMAKE_CURRENT_BINARY_DIR}/${launcher_name}\"
-				LIBRARIES \${kyty_plugin_files}
-				RESOLVED_DEPENDENCIES_VAR kyty_resolved
-				POST_INCLUDE_REGEXES \"libQt6\" \"libicu\"
-				POST_EXCLUDE_REGEXES \".*\")
-			# Install each library once, as a regular file under the name the binaries load.
-			foreach(kyty_dep \${kyty_resolved})
-				get_filename_component(kyty_dep_file \"\${kyty_dep}\" REALPATH)
-				get_filename_component(kyty_dep_name \"\${kyty_dep}\" NAME)
-				file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/lib\"
-					RENAME \"\${kyty_dep_name}\" FILES \"\${kyty_dep_file}\")
-			endforeach()
-		")
-		install(CODE "
-			file(WRITE \"\${CMAKE_INSTALL_PREFIX}/qt.conf\" \"[Paths]\\nPlugins = plugins\\n\")
-		")
-	else()
-		message(WARNING "Qt plugin directory not found; the installed launcher will need a system Qt")
-	endif()
 endif()
 
 
