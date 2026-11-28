@@ -4,6 +4,9 @@
 build/
 _Build/vscode-clang/
 _Build/
+_TempData/
+_SaveData/
+_DownloadData/
 cmake-build-debug/
 _PipelineCache/
 CMakeUserPresets.json
