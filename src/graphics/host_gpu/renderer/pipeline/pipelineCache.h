@@ -32,6 +32,7 @@ namespace Libs::Graphics {
 struct GraphicContext;
 struct ShaderParams;
 class CommandBuffer;
+class CommandScheduler;
 
 namespace ShaderRecompiler {
 struct CompileOptions;
@@ -124,6 +125,8 @@ struct ShaderModule {
 	std::vector<RectListParameter>               rect_parameters;
 	// Indirect mesh draw: a task shader reads the records and launches the groups.
 	bool                                         mesh_task = false;
+	// Used to choose a quicker Vulkan pipeline creation mode for very large compute shaders.
+	uint32_t                                     spirv_word_count = 0;
 };
 
 // A draw's depth target and its first color_count color targets.
@@ -180,7 +183,8 @@ private:
 class PipelineCache {
 public:
 	// Without a shader store path nothing is kept across runs.
-	PipelineCache(GraphicContext& graphics, ShaderRecompiler::IR::ImageHeapSource* image_heap,
+	PipelineCache(GraphicContext& graphics, CommandScheduler& scheduler,
+	              ShaderRecompiler::IR::ImageHeapSource* image_heap,
 	              const std::filesystem::path& shader_store = {});
 	~PipelineCache();
 	KYTY_CLASS_NO_COPY(PipelineCache);
@@ -196,6 +200,7 @@ public:
 		vk::ShaderStageFlags    push_stages;
 		bool                    uses_push_descriptors = false;
 		bool                    uses_image_heap       = false;
+		uint64_t                last_used_frame       = 0;
 	};
 
 	// Reads the shaders and registers bound in `command` into the state's shader stages.
@@ -207,6 +212,7 @@ public:
 	Pipeline& GetGraphicsPipeline(const CommandBuffer& command, const DrawRenderState& state,
 	                              const DrawTargets& targets);
 	Pipeline& GetComputePipeline(const ShaderComputeInputInfo& input_info);
+	void      RunGarbageCollector();
 
 private:
 	friend struct PipelineCacheTestAccess;
@@ -247,7 +253,9 @@ private:
 	using ModuleMap = std::unordered_map<uint64_t, const ShaderModule*>;
 
 	GraphicContext&                        m_graphics;
+	CommandScheduler&                      m_scheduler;
 	ShaderRecompiler::IR::ImageHeapSource* m_image_heap;
+	uint64_t                               m_gc_frame = 0;
 	std::unordered_map<ProgramKey, Program, ProgramKeyHash> m_program_cache;
 	// Modules compiled per stage.
 	std::array<uint32_t, static_cast<size_t>(ShaderType::TessellationEvaluation) + 1> m_compiled {};
@@ -272,6 +280,7 @@ private:
 	void InitializeDriverCache();
 	// Marks the driver cache changed and, once per interval, has the store thread write it.
 	void CheckpointDriverCache();
+	void SaveDriverCacheNow();
 	void WriteDriverCache() const;
 
 	// pipelineSerialization.cpp

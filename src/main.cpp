@@ -60,7 +60,8 @@ static void PrintUsage() {
 	    "  --hide-cursor                        Hide the cursor after 2 s idle. Default: off.\n");
 	::printf(
 	    "  --stretch                            Stretch the image to the window. Default: off.\n");
-	::printf("  --no-splash                          Disable the startup splash screen.\n");
+	::printf("  --splash2                            Use the game's splash images instead of Sillicene's.\n");
+	::printf("  --no-splash                          Disable the splash screen. Default: Sillicene's zoom splash.\n");
 	::printf("  --vr                                 Enable the virtual VR headset.\n");
 	::printf("  --trinity                            Enable experimental PS5 Pro mode for\n"
 	         "                                       supported titles. Default: off.\n");
@@ -208,7 +209,6 @@ static constexpr Flag FLAGS[] = {
     {"--hdr", &ConfigOptions::hdr_enabled},
     {"--hide-cursor", &ConfigOptions::hide_cursor_enabled},
     {"--stretch", &ConfigOptions::stretch_enabled},
-    {"--no-splash", &ConfigOptions::splash_enabled, false},
     {"--vr", &ConfigOptions::vr_enabled},
     {"--trinity", &ConfigOptions::pro_enabled},
     {"--amd-cpu", &ConfigOptions::amd_cpu_enabled},
@@ -252,6 +252,14 @@ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_he
 
 		if (arg == "--help" || arg == "-h") {
 			show_help = true;
+			continue;
+		}
+		if (arg == "--no-splash") {
+			options.config.splash_mode = Config::SplashMode::None;
+			continue;
+		}
+		if (arg == "--splash2") {
+			options.config.splash_mode = Config::SplashMode::Game;
 			continue;
 		}
 

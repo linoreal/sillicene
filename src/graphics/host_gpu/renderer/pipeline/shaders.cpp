@@ -115,6 +115,13 @@ static void CreateLayouts(GraphicContext& graphics, PipelineCache::Pipeline& pip
 		     samplers, limits.maxDescriptorSetSamplers);
 	}
 	pipeline.uses_push_descriptors = descriptor_count <= graphics.max_push_descriptors;
+	EXIT_IF((pipeline.pipeline_layout == nullptr) !=
+	        (pipeline.descriptor_set_layout == nullptr));
+	if (pipeline.pipeline_layout != nullptr) {
+		// A cached pipeline can be recreated after its VkPipeline handle is evicted. Its
+		// descriptor and pipeline layouts remain valid and are shared by the recreation.
+		return;
+	}
 
 	vk::DescriptorSetLayoutCreateInfo create {};
 	create.flags        = pipeline.uses_push_descriptors
@@ -429,6 +436,7 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	comp_shader_stage_info.module = module.module;
 	comp_shader_stage_info.pName  = "main";
 	const auto wave_size = module.info.wave_size;
+	constexpr uint32_t LargeComputeShaderWordCount = 200'000u;
 	if (graphics.compute_subgroup_size_control_enabled &&
 	    wave_size >= graphics.min_subgroup_size && wave_size <= graphics.max_subgroup_size) {
 		comp_subgroup_size.requiredSubgroupSize = wave_size;
@@ -442,8 +450,11 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 	CreateLayouts(graphics, pipeline, descriptor_bindings);
 
 	vk::ComputePipelineCreateInfo info {};
+	if (module.spirv_word_count > LargeComputeShaderWordCount) {
+		info.flags |= vk::PipelineCreateFlagBits::eDisableOptimization;
+	}
 	if (module.info.info.uses_gds) {
-		info.flags = vk::PipelineCreateFlagBits::eDispatchBase;
+		info.flags |= vk::PipelineCreateFlagBits::eDispatchBase;
 	}
 	info.stage  = comp_shader_stage_info;
 	info.layout = pipeline.pipeline_layout;

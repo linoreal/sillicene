@@ -249,6 +249,7 @@ std::deque<TrophyNotification> g_trophy_notifications;
 std::atomic<bool>              g_trophy_notification_active {false};
 std::array<std::filesystem::path, 2> g_splash_paths;
 std::atomic<bool>                    g_splash_active {false};
+std::atomic<Config::SplashMode>       g_splash_mode {Config::SplashMode::Sillicene};
 std::atomic<Clock::duration::rep>    g_splash_hidden_at {0};
 bool                                 g_splash_logo_first = false;
 
@@ -633,7 +634,15 @@ void CheckVulkanResult(VkResult result) {
 
 } // namespace
 
-void InitializeSplashScreen(const std::filesystem::path& sce_sys) {
+void InitializeSplashScreen(const std::filesystem::path& sce_sys, Config::SplashMode mode) {
+	g_splash_mode.store(mode, std::memory_order_release);
+	g_splash_hidden_at.store(0, std::memory_order_release);
+	if (mode != Config::SplashMode::Game) {
+		g_splash_paths = {};
+		g_splash_logo_first = false;
+		g_splash_active.store(mode == Config::SplashMode::Sillicene, std::memory_order_release);
+		return;
+	}
 	const auto language = Config::GetConsoleLanguage();
 	for (size_t i = 0; i < g_splash_paths.size(); ++i) {
 		auto& path = g_splash_paths[i];
@@ -645,7 +654,6 @@ void InitializeSplashScreen(const std::filesystem::path& sce_sys) {
 	int32_t attribute = 0;
 	Loader::SystemContentParamSfoGetInt("ATTRIBUTE3", &attribute);
 	g_splash_logo_first = (attribute & 0x1000) != 0;
-	g_splash_hidden_at.store(0, std::memory_order_release);
 	g_splash_active.store(Common::File::IsFileExisting(g_splash_paths[0]) &&
 	                          Common::File::IsFileExisting(g_splash_paths[1]),
 	                      std::memory_order_release);
@@ -888,6 +896,9 @@ struct SystemOverlay::Impl {
 			if (trophy_notification_image) {
 				ImGui::UnregisterUserTexture(trophy_notification_image.get());
 			}
+			if (sillicene_splash_image) {
+				ImGui::UnregisterUserTexture(sillicene_splash_image.get());
+			}
 			for (const auto& texture: retired_trophy_images) {
 				ImGui::UnregisterUserTexture(texture.get());
 			}
@@ -918,6 +929,9 @@ struct SystemOverlay::Impl {
 		style.ItemSpacing    = {8.0f, 8.0f};
 		hand_cursor_image    = LoadTouchCursorImage("hand.png");
 		drawing_cursor_image = LoadTouchCursorImage("drawing.png");
+		if (g_splash_mode.load(std::memory_order_acquire) == Config::SplashMode::Sillicene) {
+			sillicene_splash_image = LoadSilliceneSplashImage();
+		}
 	}
 
 	void PlayTrophySound() {
@@ -1038,6 +1052,45 @@ struct SystemOverlay::Impl {
 		return texture;
 	}
 
+	std::unique_ptr<ImTextureData> LoadSilliceneSplashImage() {
+		const char* base_path = SDL_GetBasePath();
+		if (base_path == nullptr) {
+			LOGF("[Splash] could not locate the emulator folder: %s\n", SDL_GetError());
+			return nullptr;
+		}
+		const auto path = std::filesystem::path(base_path) / "assets" / "images" / "sillicene-splash.png";
+		Common::File file;
+		if (!file.Open(path, Common::File::Mode::Read)) {
+			LOGF("[Splash] image not found: %s\n", Common::PathToString(path).c_str());
+			return nullptr;
+		}
+		const auto encoded = file.ReadWholeBuffer();
+		if (encoded.empty() || encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+			LOGF("[Splash] image is empty or too large: %s\n", Common::PathToString(path).c_str());
+			return nullptr;
+		}
+		int width = 0;
+		int height = 0;
+		auto* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(encoded.data()),
+		                                     static_cast<int>(encoded.size()), &width, &height,
+		                                     nullptr, 4);
+		if (pixels == nullptr || width <= 0 || height <= 0) {
+			LOGF("[Splash] could not decode %s: %s\n", Common::PathToString(path).c_str(),
+			     pixels == nullptr ? stbi_failure_reason() : "invalid image dimensions");
+			stbi_image_free(pixels);
+			return nullptr;
+		}
+		auto texture = std::make_unique<ImTextureData>();
+		texture->Create(ImTextureFormat_RGBA32, width, height);
+		std::memcpy(texture->Pixels, pixels,
+		            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+		texture->UseColors = true;
+		stbi_image_free(pixels);
+		ImGui::RegisterUserTexture(texture.get());
+		LOGF("[Splash] loaded Sillicene splash image: %s\n", Common::PathToString(path).c_str());
+		return texture;
+	}
+
 	void FinishSplash() {
 		g_splash_active.store(false, std::memory_order_release);
 		if (splash_dds[0] || splash_dds[1]) {
@@ -1047,22 +1100,30 @@ struct SystemOverlay::Impl {
 		}
 	}
 
+	void DrawSilliceneSplash(vk::Extent2D frame_extent, float age, float alpha) {
+		const ImVec2 screen {static_cast<float>(frame_extent.width),
+		                     static_cast<float>(frame_extent.height)};
+		const auto ease = [](float x) {
+			x = std::clamp(x, 0.0f, 1.0f);
+			return x < 0.5f ? 2.0f * x * x : 1.0f - 2.0f * (1.0f - x) * (1.0f - x);
+		};
+		const float zoom = (0.95f + 0.05f * GrowSplash(age)) *
+		                   (1.0f + 0.1f * ease((age - 1.4f) / 12.0f));
+		auto* draw = ImGui::GetBackgroundDrawList();
+		draw->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, static_cast<int>(255.0f * alpha)));
+		if (!sillicene_splash_image) return;
+		const float width = screen.x * zoom;
+		const float height = screen.y * zoom;
+		const ImVec2 center {screen.x * 0.5f, screen.y * 0.5f};
+		draw->AddImage(sillicene_splash_image->GetTexRef(),
+		               {center.x - width * 0.5f, center.y - height * 0.5f},
+		               {center.x + width * 0.5f, center.y + height * 0.5f}, {0, 0}, {1, 1},
+		               IM_COL32(255, 255, 255, static_cast<int>(255.0f * alpha)));
+	}
+
 	void DrawSplash(vk::Extent2D frame_extent) {
 		if (!g_splash_active.load(std::memory_order_acquire)) {
 			return;
-		}
-		for (size_t i = 0; i < g_splash_paths.size(); ++i) {
-			if (splash_dds[i]) {
-				continue;
-			}
-			const auto& path = g_splash_paths[i];
-			auto image = std::make_unique<DdsImage>(graphics);
-			if (!image->Load(path)) {
-				LOGF("[Splash] could not load %s\n", path.string().c_str());
-				FinishSplash();
-				return;
-			}
-			splash_dds[i] = std::move(image);
 		}
 		const auto now = Clock::now();
 		if (splash_born == Clock::time_point {}) {
@@ -1080,7 +1141,24 @@ struct SystemOverlay::Impl {
 			FinishSplash();
 			return;
 		}
-		const float  age    = std::chrono::duration<float>(now - splash_born).count();
+		const float age = std::chrono::duration<float>(now - splash_born).count();
+		if (g_splash_mode.load(std::memory_order_acquire) == Config::SplashMode::Sillicene) {
+			DrawSilliceneSplash(frame_extent, age, alpha);
+			return;
+		}
+		for (size_t i = 0; i < g_splash_paths.size(); ++i) {
+			if (splash_dds[i]) {
+				continue;
+			}
+			const auto& path = g_splash_paths[i];
+			auto image = std::make_unique<DdsImage>(graphics);
+			if (!image->Load(path)) {
+				LOGF("[Splash] could not load %s\n", path.string().c_str());
+				FinishSplash();
+				return;
+			}
+			splash_dds[i] = std::move(image);
+		}
 		const auto   layers = AnimateSplash(age, g_splash_logo_first);
 		const ImVec2 screen {static_cast<float>(frame_extent.width),
 		                     static_cast<float>(frame_extent.height)};
@@ -1933,6 +2011,7 @@ struct SystemOverlay::Impl {
 	ImVec2                                right_stick {};
 	OverlaySession                              session;
 	std::unique_ptr<ImTextureData>              trophy_notification_image;
+	std::unique_ptr<ImTextureData>              sillicene_splash_image;
 	std::unique_ptr<ImTextureData>              hand_cursor_image;
 	std::unique_ptr<ImTextureData>              drawing_cursor_image;
 	bool                                        cursor_initialized = false;

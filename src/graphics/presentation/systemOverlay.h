@@ -2,6 +2,7 @@
 #define EMULATOR_SRC_GRAPHICS_PRESENTATION_SYSTEMOVERLAY_H_
 
 #include "common/common.h"
+#include "common/emulatorConfig.h"
 #include "graphics/host_gpu/vulkanCommon.h"
 
 #include <cstddef>
@@ -22,7 +23,8 @@ struct SystemOverlayVisualState {
 	uint64_t revision;
 };
 
-void                     InitializeSplashScreen(const std::filesystem::path& sce_sys);
+void                     InitializeSplashScreen(const std::filesystem::path& sce_sys,
+	                                                 Config::SplashMode mode);
 void                     HideSplashScreen();
 void                     InitializeSystemOverlayInput(SDL_Window* window);
 void                     ShutdownSystemOverlayInput();

@@ -170,9 +170,7 @@ static void Init(const Config::ConfigOptions& cfg, const std::filesystem::path& 
 	if (Common::File::IsFileExisting(param_json)) {
 		Loader::SystemContentLoadParamSfo(param_json);
 	}
-	if (cfg.splash_enabled) {
-		Libs::Graphics::InitializeSplashScreen(param_json.parent_path());
-	}
+	Libs::Graphics::InitializeSplashScreen(param_json.parent_path(), cfg.splash_mode);
 
 	// Initialization order is explicit; destruction is automatic and reversed.
 	subsystems.Initialize<Libs::LibKernel::PthreadLifecycle>();

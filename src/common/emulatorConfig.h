@@ -28,6 +28,8 @@ enum class PresentMode { Fifo, Mailbox, Immediate };
 
 enum class PssrUpscaler { Linear, DLSS, FSR };
 
+enum class SplashMode { Sillicene, Game, None };
+
 // Values are the speaker types games read.
 enum class AudioOutput { TV, AVReceiver, SoundBar, Headphones };
 
@@ -70,7 +72,7 @@ struct ConfigOptions {
 	bool                   hdr_enabled                 = false;
 	bool                   hide_cursor_enabled         = false;
 	bool                   stretch_enabled             = false;
-	bool                   splash_enabled              = true;
+	SplashMode             splash_mode                 = SplashMode::Sillicene;
 	bool                   vr_enabled                  = false;
 	bool                   pro_enabled                 = false;
 	PssrUpscaler           pssr_upscaler               = PssrUpscaler::Linear;

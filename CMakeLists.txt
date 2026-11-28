@@ -1007,6 +1007,15 @@ add_custom_target(kyty_trophy_sound
 add_dependencies(kyty_emulator kyty_trophy_sound)
 install(FILES "${KYTY_TROPHY_UNLOCK_SOUND}" DESTINATION assets/sounds)
 
+set(KYTY_SILLICENE_SPLASH_IMAGE "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/sillicene-splash.png")
+add_custom_target(kyty_sillicene_splash_image
+	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:kyty_emulator>/assets/images"
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_SILLICENE_SPLASH_IMAGE}"
+		"$<TARGET_FILE_DIR:kyty_emulator>/assets/images/sillicene-splash.png"
+	VERBATIM)
+add_dependencies(kyty_emulator kyty_sillicene_splash_image)
+install(FILES "${KYTY_SILLICENE_SPLASH_IMAGE}" DESTINATION assets/images)
+
 add_custom_target(kyty_touch_cursors
 	COMMAND ${CMAKE_COMMAND} -E copy_directory
 		"${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors"

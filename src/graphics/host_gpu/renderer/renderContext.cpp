@@ -13,7 +13,8 @@ namespace Libs::Graphics {
 RenderContext::RenderContext(GraphicContext& graphics, const std::filesystem::path& shader_store)
     : m_graphics(graphics), m_render_executor(*this), m_command_scheduler(*this, graphics),
       m_descriptor_heap(graphics, m_command_scheduler.GetMasterSemaphore()),
-      m_pipeline_cache(graphics, &m_image_heap, shader_store), m_sampler_cache(graphics),
+      m_pipeline_cache(graphics, m_command_scheduler, &m_image_heap, shader_store),
+      m_sampler_cache(graphics),
       m_buffer_cache(graphics, m_command_scheduler, m_page_manager, m_texture_cache),
       m_resolve_cache(*this), m_texture_cache(graphics, m_command_scheduler, m_page_manager,
 	                                          m_buffer_cache, m_resolve_cache),
@@ -176,6 +177,7 @@ void RenderContext::RunGarbageCollector() {
 	if (m_ray_tracing) {
 		m_ray_tracing->RunGarbageCollector();
 	}
+	m_pipeline_cache.RunGarbageCollector();
 }
 
 void RenderContext::AddInterruptEq(LibKernel::EventQueue::KernelEqueue eq, int event_id) {

@@ -13,6 +13,7 @@
 #include "graphics/host_gpu/renderer/image/imageView.h"
 #include "graphics/host_gpu/renderer/image/textureCommon.h"
 #include "graphics/host_gpu/renderer/pipeline/blendMapping.h"
+#include "graphics/host_gpu/renderer/commandScheduler.h"
 #include "graphics/host_gpu/renderer/render.h"
 #include "graphics/host_gpu/renderer/renderContext.h"
 #include "graphics/shader/recompiler/ShaderRecompiler.h"
@@ -270,6 +271,7 @@ ShaderModule& PipelineCache::CompileModule(Program& program, const ProgramKey& k
 	    .info           = std::move(info),
 	    .specialization = program.specialization,
 	    .function_code  = {function_code.begin(), function_code.end()},
+	    .spirv_word_count = static_cast<uint32_t>(result.spirv.size()),
 	});
 	m_compiled[static_cast<size_t>(key.stage)]++;
 	switch (key.stage) {
@@ -428,9 +430,10 @@ const ShaderModule* PipelineCache::GetProgram(const ShaderParams& params, InputI
 }
 
 PipelineCache::PipelineCache(GraphicContext&                         graphics,
+                             CommandScheduler&                       scheduler,
                              ShaderRecompiler::IR::ImageHeapSource* image_heap,
                              const std::filesystem::path&           shader_store)
-    : m_graphics(graphics), m_image_heap(image_heap),
+    : m_graphics(graphics), m_scheduler(scheduler), m_image_heap(image_heap),
       m_next_driver_cache_save(std::chrono::steady_clock::now() + DriverCacheSaveInterval) {
 	EXIT_NOT_IMPLEMENTED(!Common::Thread::IsMainThread());
 	InitializeDriverCache();
@@ -542,6 +545,15 @@ void PipelineCache::CheckpointDriverCache() {
 		// The cache object is internally synchronized, so pipelines may be created meanwhile.
 		m_store.Post([this] { WriteDriverCache(); });
 	}
+}
+
+void PipelineCache::SaveDriverCacheNow() {
+	if (m_driver_cache == nullptr) {
+		return;
+	}
+	m_driver_cache_dirty     = false;
+	m_next_driver_cache_save = std::chrono::steady_clock::now() + DriverCacheSaveInterval;
+	WriteDriverCache();
 }
 
 void PipelineCache::Save() {
@@ -1028,11 +1040,12 @@ PipelineCache::Pipeline& PipelineCache::GetGraphicsPipeline(const CommandBuffer&
 
 	auto [iter, inserted] = m_graphics_pipelines.try_emplace(key);
 	auto& pipeline        = iter->second;
-	if (!inserted) {
+	pipeline.last_used_frame = m_gc_frame;
+	if (!inserted && pipeline.pipeline != nullptr) {
 		return pipeline;
 	}
 
-	if (graphics_debug_dump_enabled()) {
+	if (inserted && graphics_debug_dump_enabled()) {
 		ShaderDbgDumpInputInfo(vs_input_info);
 		if (ps_active) {
 			ShaderDbgDumpInputInfo(ps_input_info);
@@ -1043,9 +1056,31 @@ PipelineCache::Pipeline& PipelineCache::GetGraphicsPipeline(const CommandBuffer&
 		Common::DebugCounters::ScopedTimer timer(Common::DebugCounters::Counter::PipelinesCreated,
 		                                         Common::DebugCounters::Counter::PipelineCreateNs,
 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
+		const bool trace_pipeline = graphics_debug_dump_enabled();
+		const auto started = std::chrono::steady_clock::now();
+		if (trace_pipeline) {
+			const auto id = static_cast<uint64_t>(GraphicsPipelineKeyHash {}(key));
+			std::printf("Graphics pipeline begin: id=%016llx stages=%016llx/%016llx/%016llx/%016llx\n",
+			            static_cast<unsigned long long>(id),
+			            static_cast<unsigned long long>(key.stage_ids[0]),
+			            static_cast<unsigned long long>(key.stage_ids[1]),
+			            static_cast<unsigned long long>(key.stage_ids[2]),
+			            static_cast<unsigned long long>(key.stage_ids[3]));
+			std::fflush(stdout);
+		}
 		CreatePipelineInternal(m_graphics, pipeline, key, stages, m_driver_cache);
+		if (trace_pipeline) {
+			const auto id = static_cast<uint64_t>(GraphicsPipelineKeyHash {}(key));
+			std::printf("Graphics pipeline end: id=%016llx ms=%.3f\n",
+			            static_cast<unsigned long long>(id),
+			            std::chrono::duration<double, std::milli>(
+			                std::chrono::steady_clock::now() - started).count());
+			std::fflush(stdout);
+		}
 	}
-	StorePipeline(key);
+	if (inserted) {
+		StorePipeline(key);
+	}
 	CheckpointDriverCache();
 
 	return pipeline;
@@ -1058,7 +1093,8 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 
 	auto [iter, inserted] = m_compute_pipelines.try_emplace(module.id);
 	auto& pipeline        = iter->second;
-	if (!inserted) {
+	pipeline.last_used_frame = m_gc_frame;
+	if (!inserted && pipeline.pipeline != nullptr) {
 		return pipeline;
 	}
 
@@ -1071,7 +1107,10 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 		                                         Common::DebugCounters::Counter::PipelineCreateNs,
 		                                         Common::DebugCounters::Peak::PipelineCreateNs);
 		const auto started = std::chrono::steady_clock::now();
-		std::printf("Compute pipeline begin: id=%016llx\n", static_cast<unsigned long long>(module.id));
+		const bool disable_optimization = module.spirv_word_count > 200'000u;
+		std::printf("Compute pipeline begin: id=%016llx optimization=%s\n",
+		            static_cast<unsigned long long>(module.id),
+		            disable_optimization ? "disabled" : "enabled");
 		std::fflush(stdout);
 		CreatePipelineInternal(m_graphics, pipeline, module, m_driver_cache);
 		std::printf("Compute pipeline end: id=%016llx ms=%.3f\n",
@@ -1083,5 +1122,44 @@ PipelineCache::Pipeline& PipelineCache::GetComputePipeline(const ShaderComputeIn
 	CheckpointDriverCache();
 
 	return pipeline;
+}
+
+void PipelineCache::RunGarbageCollector() {
+	constexpr uint64_t PipelineIdleFrames   = 60;
+	constexpr size_t   MaxPipelinesPerFrame = 4;
+	++m_gc_frame;
+
+	if (!m_graphics.CanReportMemoryUsage()) {
+		return;
+	}
+	const auto budget = m_graphics.GetTotalMemoryBudget();
+	if (budget == 0 || m_graphics.GetDeviceMemoryUsage() <= budget * 85 / 100) {
+		return;
+	}
+
+	std::vector<Pipeline*> candidates;
+	const auto add_candidates = [&](auto& pipelines) {
+		for (auto& entry: pipelines) {
+			auto& pipeline = entry.second;
+			if (pipeline.pipeline != nullptr && m_gc_frame >= pipeline.last_used_frame &&
+			    m_gc_frame - pipeline.last_used_frame >= PipelineIdleFrames) {
+				candidates.push_back(&pipeline);
+			}
+		}
+	};
+	add_candidates(m_graphics_pipelines);
+	add_candidates(m_compute_pipelines);
+	std::ranges::sort(candidates, {}, [](const Pipeline* pipeline) {
+		return pipeline->last_used_frame;
+	});
+
+	const auto count = std::min(candidates.size(), MaxPipelinesPerFrame);
+	for (size_t i = 0; i < count; ++i) {
+		auto& pipeline  = *candidates[i];
+		const auto handle = pipeline.pipeline;
+		pipeline.pipeline = nullptr;
+		const auto device = m_graphics.device;
+		m_scheduler.DeferOperation([device, handle] { device.destroyPipeline(handle, nullptr); });
+	}
 }
 } // namespace Libs::Graphics

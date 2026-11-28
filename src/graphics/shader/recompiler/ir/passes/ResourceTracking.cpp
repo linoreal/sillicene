@@ -3318,11 +3318,13 @@ private:
 		uint32_t table_immediate = 0;
 		if (!MatchDescriptorReads(handle, descriptor, plan, key, table_offset,
 		                          table_stride, table_immediate)) {
-			if (sampler) m_sampler_plan_rejection = "descriptor reads did not match one affine table";
+			if (sampler)
+				m_sampler_plan_rejection[&handle] = "descriptor reads did not match one affine table";
 			return false;
 		}
 		if (!MakeRuntimeTableSource(*plan.reads[0], table_source)) {
-			if (sampler) m_sampler_plan_rejection = "table buffer descriptor was not runtime-valid";
+			if (sampler)
+				m_sampler_plan_rejection[&handle] = "table buffer descriptor was not runtime-valid";
 			return false;
 		}
 		DescriptorSource material_source;
@@ -3445,7 +3447,7 @@ private:
 				// overlapping sampler records. Don't impose a 16-byte row stride here.
 				if (table_stride < 4u || (table_stride & 3u) != 0u ||
 				    (table_offset & 3u) != 0u) {
-					m_sampler_plan_rejection = fmt::format(
+					m_sampler_plan_rejection[&handle] = fmt::format(
 					    "table geometry rejected: stride={} table_offset={} split_offsets={}",
 					    table_stride, table_offset, plan.split_offsets);
 					return false;
@@ -3453,7 +3455,7 @@ private:
 				if (!std::ranges::all_of(handle.Uses(), [](const Use& use) {
 					    return use.user->GetOpcode() == ValueOpcode::ImageSampleRaw;
 				    })) {
-					m_sampler_plan_rejection = "sampler has a non-ImageSampleRaw consumer";
+					m_sampler_plan_rejection[&handle] = "sampler has a non-ImageSampleRaw consumer";
 					return false;
 				}
 				plan.table_read = plan.reads[0];
@@ -4153,7 +4155,7 @@ private:
 				const auto plan_handle = [&](Value value, uint32_t width, uint32_t base, bool sampler) {
 					auto* handle = value.Resolve().TryInstruction();
 					if (handle == nullptr || FindIndirectDescriptor(*handle) != nullptr) return;
-					if (sampler) m_sampler_plan_rejection.clear();
+					if (sampler) m_sampler_plan_rejection.erase(handle);
 					DescriptorSource descriptor;
 					MakeSource(*handle, width, sampler, false, base, descriptor, flags.pc);
 					uint32_t bad_dword = 0;
@@ -4182,8 +4184,9 @@ private:
 								Fail(flags.pc, "shared descriptor read has incompatible keys");
 						}
 						m_indirect_descriptors.push_back(std::move(plan));
-					} else if (sampler && m_sampler_plan_rejection.empty()) {
-						m_sampler_plan_rejection = "nested, finite, and table planners found no supported shape";
+					} else if (sampler && !m_sampler_plan_rejection.contains(handle)) {
+						m_sampler_plan_rejection.emplace(
+						    handle, "nested, finite, and table planners found no supported shape");
 					}
 				};
 				if (inst.GetOpcode() == ValueOpcode::ImageSampleRaw) {
@@ -4248,8 +4251,10 @@ private:
 					    return use.user->GetOpcode() == ValueOpcode::ImageSampleRaw;
 				    }));
 			}
-				if (expected == ValueOpcode::GetSamplerResource && !m_sampler_plan_rejection.empty()) {
-					descriptor_shape += fmt::format(", planner rejected: {}", m_sampler_plan_rejection);
+				if (expected == ValueOpcode::GetSamplerResource) {
+					const auto rejection = m_sampler_plan_rejection.find(handle);
+					if (rejection != m_sampler_plan_rejection.end())
+						descriptor_shape += fmt::format(", planner rejected: {}", rejection->second);
 				}
 				Fail(pc, fmt::format("build={} {} dword {} is not a valid runtime value; SGPR {}; descriptor {}; consumers: {}; chain: {}",
 			                     KYTY_BUILD_NUMBER, ValueOpcodeName(expected), bad_dword,
@@ -4613,7 +4618,7 @@ private:
 	std::vector<IndirectDescriptorPlan>             m_indirect_descriptors;
 	std::map<const Inst*, Value>              m_descriptor_values;
 	mutable std::unordered_map<const Inst*, bool>   m_loop_proofs; // By loop-bound comparison.
-	std::string                                 m_sampler_plan_rejection;
+	std::unordered_map<const Inst*, std::string> m_sampler_plan_rejection;
 	bool                                       m_shader_writes = false;
 };
 

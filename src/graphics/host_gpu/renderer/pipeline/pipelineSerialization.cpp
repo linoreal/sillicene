@@ -81,7 +81,9 @@ template <class S, class Key> void IoKey(S& io, Key& key) {
 
 template <class S, class Module> void IoModule(S& io, Module& stage) {
 	// The handle comes from the SPIR-V; stored programs have no function code.
-	auto& [id, handle, info, specialization, function_code, rect_parameters, mesh_task] = stage;
+	auto& [id, handle, info, specialization, function_code, rect_parameters, mesh_task,
+	       spirv_word_count] = stage;
+	(void)spirv_word_count;
 	IoAll(io, id, info, specialization, rect_parameters, mesh_task);
 }
 
@@ -190,7 +192,22 @@ void PipelineCache::WarmUp(const std::filesystem::path& path) {
 	std::erase_if(m_graphics_pipelines,
 	              [](const auto& entry) { return entry.second.pipeline == nullptr; });
 	if (!m_graphics_pipelines.empty() || !m_compute_pipelines.empty()) {
-		CheckpointDriverCache();
+		// Keep the driver's compiled entries, but release live pipeline objects before guest
+		// rendering starts. Shader modules and layouts remain available for quick recreation.
+		const auto release_pipelines = [this](auto& pipelines) {
+			for (auto& pipeline: pipelines | std::views::values) {
+				if (pipeline.pipeline != nullptr) {
+					m_graphics.device.destroyPipeline(pipeline.pipeline, nullptr);
+					pipeline.pipeline = nullptr;
+				}
+			}
+		};
+		release_pipelines(m_graphics_pipelines);
+		release_pipelines(m_compute_pipelines);
+
+		// WarmUp runs before guest commands exist; persist its driver-cache entries now.
+		m_driver_cache_dirty = m_driver_cache != nullptr;
+		SaveDriverCacheNow();
 	}
 	Log::WriteToConsoleAndLog(fmt::format(
 	    "Shader cache: loaded {} programs, {} modules, {} pipelines in {} ms\n",
@@ -243,6 +260,7 @@ bool PipelineCache::LoadRecord(std::span<const uint8_t>& records) {
 				return false;
 			}
 			module.module = CompileSPV(spirv, m_graphics.device);
+			module.spirv_word_count = static_cast<uint32_t>(spirv.size());
 			program->second.modules.push_back(std::move(module));
 			break;
 		}

@@ -20,6 +20,10 @@ namespace Libs::Graphics::ShaderRecompiler::IR {
 namespace {
 
 constexpr uint64_t AddressMask            = 0x0000ffffffffffffull;
+// Large bounded resource tables are common during GTA VI startup. Keep this limit
+// local to the materializer: selector analysis and other probe paths retain the
+// stricter MaxIndirectDescriptorProbes bound.
+constexpr uint32_t MaxIndirectTableCandidates = 262144u;
 
 bool SpecializationFail(std::string_view message) {
 	std::fprintf(stderr, "shader resource specialization failed: %.*s\n",
@@ -228,8 +232,10 @@ bool NormalizeIndirectBuffer(DescriptorValue& value, bool indexed, const BufferR
 		value.dwords.fill(0u);
 		return true;
 	}
-	if (descriptor.SwizzleEnabled() || descriptor.AddTid() ||
-	    descriptor.OutOfBounds() != (indexed ? 0u : 3u)) {
+	const auto out_of_bounds = descriptor.OutOfBounds();
+	const bool supported_oob = indexed ? (out_of_bounds == 0u || out_of_bounds == 3u)
+	                                  : out_of_bounds == 3u;
+	if (descriptor.SwizzleEnabled() || descriptor.AddTid() || !supported_oob) {
 		return SpecializationFail(fmt::format(
 		    "indirect buffers require exact linear index or byte bounds: "
 		    "descriptor={:08x},{:08x},{:08x},{:08x} swizzle={} add_tid={} oob={} "
@@ -245,12 +251,16 @@ bool NormalizeIndirectBuffer(DescriptorValue& value, bool indexed, const BufferR
 		if (!formatted_read) {
 			const bool scalar = resource.max_byte_extent == 4u &&
 			    (descriptor.Format() == Prospero::BufferFormat::k32UInt ||
+			     descriptor.Format() == Prospero::BufferFormat::k8UInt ||
 			     descriptor.Format() == Prospero::BufferFormat::k8SInt);
+			const bool scalar_swizzle = Format::ResolveFormattedSource(format, descriptor.DstSelX()).kind !=
+			                            Format::FormattedSourceKind::Invalid;
 			const bool rgba16 = resource.max_byte_extent == 16u &&
 			    descriptor.Format() == Prospero::BufferFormat::k16_16_16_16Float;
 			if ((!scalar && !rgba16) || descriptor.Stride() != format.byte_size ||
-			    descriptor.DstSelXYZW() != (rgba16 ? DstSel(4, 5, 6, 7) : DstSel(4, 0, 0, 0)))
-				return SpecializationFail("indirect formatted stores require tight identity SInt8, UInt32 or RGBA16Float records");
+			    (scalar ? !scalar_swizzle :
+			              descriptor.DstSelXYZW() != DstSel(4, 5, 6, 7)))
+				return SpecializationFail("indirect formatted stores require supported scalar SInt8, UInt8, UInt32 or identity RGBA16Float records");
 		}
 		if (formatted_read &&
 		    (descriptor.Base48() == 0u || descriptor.Stride() == 0u || descriptor.NumRecords() == 0u)) {
@@ -730,8 +740,10 @@ bool MaterializeIndirectDescriptor(const ResourcePlan&                         p
 					return true;
 				}
 			}
-			if (child_count == 0u || (!image_heap && count * child_count > MaxIndirectDescriptorProbes))
-				return failed("candidate count", fmt::format("rows={} limit={}", count, MaxIndirectDescriptorProbes));
+			if (child_count == 0u ||
+			    (!image_heap && count > MaxIndirectTableCandidates / child_count))
+				return failed("candidate count", fmt::format("rows={} limit={}", count,
+				                                             MaxIndirectTableCandidates / child_count));
 			// Affine SMEM offsets wrap in U32 before adding the aligned immediate.
 			// Image heaps retain one bulk snapshot and their absolute byte-offset mapping.
 			auto& heap_words = program.material_keys;

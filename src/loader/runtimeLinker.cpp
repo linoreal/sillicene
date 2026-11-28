@@ -663,13 +663,13 @@ static void DescribeGuestAddress(uint64_t vaddr, char* out, size_t out_size) {
 
 // A stack frame stores the address after a call. Include nearby guest instructions so the fatal
 // report can show what condition led into a title-owned panic without relying on file offsets.
-static void WriteGuestReturnSiteLog(int frame_index, uint64_t return_address) {
+static void WriteGuestReturnSiteLog(const char* label, uint64_t return_address) {
 	constexpr size_t BytesBeforeReturn = 128;
 	constexpr size_t BytesAfterReturn  = 32;
 	constexpr size_t ByteCount         = BytesBeforeReturn + BytesAfterReturn;
 	if (return_address < BytesBeforeReturn ||
 	    !IsReadableRange(return_address - BytesBeforeReturn, ByteCount)) {
-		WriteGuestFaultLog("frame[%d] caller code: unavailable", frame_index);
+		WriteGuestFaultLog("%s caller code: unavailable", label);
 		return;
 	}
 
@@ -677,7 +677,7 @@ static void WriteGuestReturnSiteLog(int frame_index, uint64_t return_address) {
 	char        code_line[640];
 	size_t      used = static_cast<size_t>(std::snprintf(
 	    code_line, sizeof(code_line),
-	    "frame[%d] caller code (return at byte %zu; window -%zu..+%zu):", frame_index,
+	    "%s caller code (return at byte %zu; window -%zu..+%zu):", label,
 	    BytesBeforeReturn, BytesBeforeReturn, BytesAfterReturn - 1));
 	for (size_t i = 0; i < ByteCount; i++) {
 		if (used >= sizeof(code_line)) break;
@@ -897,6 +897,17 @@ bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exception_
 		}
 		// Frame pointers survive most guest faults, so walk them first; the raw words below still
 		// show up when the walk cannot (a guard page or a rewritten rbp).
+		if (IsReadableRange(info->rsp, sizeof(uint64_t))) {
+			uint64_t immediate_return = 0;
+			std::memcpy(&immediate_return, reinterpret_cast<const void*>(info->rsp),
+			            sizeof(immediate_return));
+			char address[160];
+			DescribeGuestAddress(immediate_return, address, sizeof(address));
+			WriteGuestFaultLog("immediate return: %s", address);
+			WriteGuestReturnSiteLog("immediate", immediate_return);
+		} else {
+			WriteGuestFaultLog("immediate return: unavailable");
+		}
 		void* frames[24] = {};
 		const int depth = WalkGuestStack(info->rbp, info->rsp, frames, static_cast<int>(std::size(frames)));
 		if (depth > 0) {
@@ -907,7 +918,9 @@ bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exception_
 				DescribeGuestAddress(return_address, frame, sizeof(frame));
 				WriteGuestFaultLog(" [%d] %s", i, frame);
 				if (i < 4) {
-					WriteGuestReturnSiteLog(i, return_address);
+					char label[32];
+					std::snprintf(label, sizeof(label), "frame[%d]", i);
+					WriteGuestReturnSiteLog(label, return_address);
 				}
 			}
 		}
