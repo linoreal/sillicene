@@ -3,7 +3,8 @@ name: Build and Release sillicene
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, 'release/**' ]
+    tags: [ 'v*' ]
   pull_request:
 
 concurrency:
@@ -12,7 +13,7 @@ concurrency:
 
 env:
   SCCACHE_GHA_ENABLED: "true"
-  KYTY_BUILD_ORIGIN: ${{ github.repository != 'linoreal/sillicene' && 'Fork' || github.event_name == 'push' && 'Official' || 'Source' }}
+  KYTY_BUILD_ORIGIN: ${{ github.repository != 'linoreal/sillicene' && 'Fork' || github.ref_type == 'tag' && 'Official' || 'Source' }}
   KYTY_BUILD_REPOSITORY: ${{ github.repository }}
 
 jobs:
@@ -29,12 +30,13 @@ jobs:
         id: version
         shell: bash
         run: |
-          # Release format: sillicene-<DDMMYYYY>.<buildtotal>, matching the
-          # launcher string 0.2.0+<DDMMYYYY>.<buildtotal>.
+          # Release format: vMAJOR.MINOR.PATCH; the launcher string retains
+          # 0.2.0+<DDMMYYYY>.<buildtotal> as build metadata.
           version_date="$(date -u +'%d%m%Y')"
           build_number="$(printf '%04d' "${GITHUB_RUN_NUMBER}")"
-          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            release_tag="sillicene-${version_date}.${build_number}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid release tag'; exit 1; }
+            release_tag="$GITHUB_REF_NAME"
           else
             release_tag=""
           fi
@@ -48,12 +50,22 @@ jobs:
     name: Build sillicene (Windows)
     needs: metadata
     runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Verify release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="$(sed -nE 's/.*project\(Kyty.* VERSION ([0-9]+\.[0-9]+\.[0-9]+)\).*/\1/p' CMakeLists.txt)"
+          test "v$version" = "$GITHUB_REF_NAME"
 
       - name: Setup Visual Studio environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -92,15 +104,6 @@ jobs:
           "$vcpkgRoot\installed\x64-windows\tools\glslang" |
             Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Install Qt 6.10.3
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.10.3"
-          host: windows
-          target: desktop
-          arch: win64_msvc2022_64
-          cache: true
-
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -112,7 +115,16 @@ jobs:
           ninja --version
           clang-cl --version
           glslangValidator --version
-          echo Qt6_DIR=%Qt6_DIR%
+
+      - name: Record environment
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory | Out-String | Tee-Object ci-logs/environment.log
+          Get-PSDrive -PSProvider FileSystem | Out-String | Tee-Object -Append ci-logs/environment.log
+          cmake --version | Tee-Object -Append ci-logs/environment.log
+          ninja --version | Tee-Object -Append ci-logs/environment.log
+          clang-cl --version | Tee-Object -Append ci-logs/environment.log
 
       - name: Configure
         shell: cmd
@@ -120,7 +132,7 @@ jobs:
           cmake -S . -B _Build/windows ^
             -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
-            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON ^
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF ^
             -DKYTY_BUILD_ORIGIN=%KYTY_BUILD_ORIGIN% ^
             -DKYTY_BUILD_REPOSITORY=%KYTY_BUILD_REPOSITORY% ^
             -DKYTY_RELEASE_TAG=${{ needs.metadata.outputs.release_tag }} ^
@@ -130,24 +142,28 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang-cl ^
             -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
-            -DCMAKE_PREFIX_PATH="%Qt6_DIR%"
+            -DKYTY_BUILD_LAUNCHER=OFF
 
-      - name: Build
-        shell: cmd
+      - name: Build emulator
+        shell: pwsh
         run: |
-          cmake --build _Build/windows --target launcher ^
-            audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests ^
-            shader_recompiler_compute_tests ^
-            resource_tracking_tests scalar_provenance_tests ^
-            resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests ^
-            memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests ^
-            event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests ^
-            audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          cmake --build _Build/windows --target sillicene_emulator --parallel 2 2>&1 | Tee-Object ci-logs/emulator.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build _Build/windows --target audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests shader_recompiler_compute_tests resource_tracking_tests scalar_provenance_tests resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel 2 2>&1 | Tee-Object ci-logs/tests-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test
-        shell: cmd
+        shell: pwsh
         run: |
-          ctest --test-dir _Build/windows --output-on-failure -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$"
+          ctest --test-dir _Build/windows --output-on-failure -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$" 2>&1 | Tee-Object ci-logs/tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install
         shell: cmd
@@ -161,11 +177,32 @@ jobs:
           path: _Build/windows/install/**
           if-no-files-found: error
 
+      - name: Collect diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory | Out-String | Tee-Object ci-logs/final-resources.log
+          Get-PSDrive -PSProvider FileSystem | Out-String | Tee-Object -Append ci-logs/final-resources.log
+          if (Get-Command sccache -ErrorAction SilentlyContinue) { sccache --show-stats | Tee-Object ci-logs/sccache.log }
+          if (Test-Path _Build/windows/CMakeFiles/CMakeConfigureLog.yaml) { Copy-Item _Build/windows/CMakeFiles/CMakeConfigureLog.yaml ci-logs/ }
+          if (Test-Path _Build/windows/CMakeCache.txt) { Copy-Item _Build/windows/CMakeCache.txt ci-logs/ }
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sillicene-Windows-diagnostics
+          path: ci-logs/
+          retention-days: 30
+          if-no-files-found: warn
+
   release:
     name: Release sillicene
     if: >-
       always() &&
       github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
       github.repository == 'linoreal/sillicene' &&
       (needs.windows.result == 'success')
     needs: [metadata, windows]
@@ -198,8 +235,8 @@ jobs:
         if: needs.windows.result == 'success'
         shell: bash
         run: |
-          # The updater validates these three executables before installing.
-          for required in sillicene_launcher.exe sillicene.exe kyty_updater.exe; do
+          # Launcher-free releases only require the emulator; the updater validates three executables in launcher builds.
+          for required in sillicene.exe; do
             unzip -Z1 "$RELEASE_NAME-Windows-x64.zip" | grep -qE "(^|/)$required$"
           done
           sha256sum "$RELEASE_NAME-Windows-x64.zip"

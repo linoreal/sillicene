@@ -1003,6 +1003,11 @@ if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
 endif()
 
 add_executable(sillicene_emulator "${KYTY_SOURCE_DIR}/main.cpp" ${kyty_emulator_src})
+if(WIN32 AND NOT KYTY_BUILD_LAUNCHER)
+	target_sources(sillicene_emulator PRIVATE "${KYTY_SOURCE_DIR}/releaseUpdateNotice.cpp")
+	target_compile_definitions(sillicene_emulator PRIVATE SILLICENE_NATIVE_UPDATE_NOTICE)
+	target_link_libraries(sillicene_emulator winhttp)
+endif()
 if(WIN32)
 	set_target_properties(sillicene_emulator PROPERTIES OUTPUT_NAME sillicene)
 	# The linker writes sillicene_emulator.pdb explicitly (see /PDB below); keep the
