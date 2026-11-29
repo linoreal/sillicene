@@ -504,6 +504,10 @@ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_he
 	return show_help || (!options.app0_dir.empty() && !options.elf.empty());
 }
 
+#ifdef SILLICENE_NATIVE_UPDATE_NOTICE
+void CheckForReleaseUpdate();
+#endif
+
 static int Main(int argc, char* argv[]) {
 	InitializeThreads();
 
@@ -525,6 +529,9 @@ static int Main(int argc, char* argv[]) {
 		return 0;
 	}
 
+#ifdef SILLICENE_NATIVE_UPDATE_NOTICE
+	CheckForReleaseUpdate();
+#endif
 	Run(options);
 
 	return 0;
