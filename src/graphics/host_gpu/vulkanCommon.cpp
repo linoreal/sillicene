@@ -1,6 +1,7 @@
 #include "graphics/host_gpu/vulkanCommon.h"
 
 #include "common/assert.h"
+#include "common/diagnostics.h"
 #include "graphics/guest_gpu/gpu_defs.h"
 
 #include <array>
@@ -118,6 +119,7 @@ vk::Format VulkanFormat(Prospero::BufferFormat guest_format) {
 
 void RequireVulkanSuccess(vk::Result result, const char* operation) {
 	if (result != vk::Result::eSuccess) {
+		Common::Diagnostics::RecordGraphicsFailure(operation, vk::to_string(result));
 		EXIT("%s failed: %s (%d)\n", operation, vk::to_string(result).c_str(),
 		     static_cast<int>(result));
 	}
