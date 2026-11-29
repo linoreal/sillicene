@@ -157,7 +157,7 @@ cmake -S . -B _Build/windows-no-qt -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
   -DKYTY_BUILD_LAUNCHER=OFF
 
-cmake --build _Build/windows-no-qt --target kyty_emulator
+cmake --build _Build/windows-no-qt --target sillicene_emulator
 ```
 
 Linux and macOS instructions from upstream still apply; see the
@@ -208,7 +208,7 @@ The detailed log is only written when a log file is requested:
 Build and run the regression suite:
 
 ```powershell
-cmake --build _Build/windows --target kyty_tests
+cmake --build _Build/windows --target sillicene_tests
 ctest --test-dir _Build/windows --output-on-failure
 ```
 

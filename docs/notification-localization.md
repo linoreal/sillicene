@@ -15,6 +15,6 @@ CMake converts the catalogs into C++ byte arrays in the build directory. The emu
 the embedded catalogs once and falls back to `en-US.json` for missing translations. No language
 files or translation service are needed at runtime. Rebuild after editing a catalog.
 
-For local testing, rebuild `kyty_emulator`, choose a game's Console Language in the launcher,
+For local testing, rebuild the emulator (`sillicene_emulator`), choose a game's Console Language in the launcher,
 and unlock a trophy with notifications enabled. Installed system fonts provide non-Latin
 glyphs; the selected language needs an appropriate font on the host.
