@@ -48,6 +48,9 @@ jobs:
     name: Build sillicene (Windows)
     needs: metadata
     runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
 
     steps:
       - name: Checkout repository
@@ -114,13 +117,23 @@ jobs:
           glslangValidator --version
           echo Qt6_DIR=%Qt6_DIR%
 
+      - name: Record environment
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory | Out-String | Tee-Object ci-logs/environment.log
+          Get-PSDrive -PSProvider FileSystem | Out-String | Tee-Object -Append ci-logs/environment.log
+          cmake --version | Tee-Object -Append ci-logs/environment.log
+          ninja --version | Tee-Object -Append ci-logs/environment.log
+          clang-cl --version | Tee-Object -Append ci-logs/environment.log
+
       - name: Configure
         shell: cmd
         run: |
           cmake -S . -B _Build/windows ^
             -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
-            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON ^
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF ^
             -DKYTY_BUILD_ORIGIN=%KYTY_BUILD_ORIGIN% ^
             -DKYTY_BUILD_REPOSITORY=%KYTY_BUILD_REPOSITORY% ^
             -DKYTY_RELEASE_TAG=${{ needs.metadata.outputs.release_tag }} ^
@@ -132,22 +145,26 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_PREFIX_PATH="%Qt6_DIR%"
 
-      - name: Build
-        shell: cmd
+      - name: Build launcher
+        shell: pwsh
         run: |
-          cmake --build _Build/windows --target launcher ^
-            audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests ^
-            shader_recompiler_compute_tests ^
-            resource_tracking_tests scalar_provenance_tests ^
-            resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests ^
-            memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests ^
-            event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests ^
-            audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          cmake --build _Build/windows --target launcher --parallel 2 2>&1 | Tee-Object ci-logs/launcher.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --build _Build/windows --target audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests shader_recompiler_compute_tests resource_tracking_tests scalar_provenance_tests resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel 2 2>&1 | Tee-Object ci-logs/tests-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test
-        shell: cmd
+        shell: pwsh
         run: |
-          ctest --test-dir _Build/windows --output-on-failure -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$"
+          ctest --test-dir _Build/windows --output-on-failure -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$" 2>&1 | Tee-Object ci-logs/tests.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install
         shell: cmd
@@ -160,6 +177,26 @@ jobs:
           name: sillicene-Windows-x64
           path: _Build/windows/install/**
           if-no-files-found: error
+
+      - name: Collect diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory | Out-String | Tee-Object ci-logs/final-resources.log
+          Get-PSDrive -PSProvider FileSystem | Out-String | Tee-Object -Append ci-logs/final-resources.log
+          if (Get-Command sccache -ErrorAction SilentlyContinue) { sccache --show-stats | Tee-Object ci-logs/sccache.log }
+          if (Test-Path _Build/windows/CMakeFiles/CMakeConfigureLog.yaml) { Copy-Item _Build/windows/CMakeFiles/CMakeConfigureLog.yaml ci-logs/ }
+          if (Test-Path _Build/windows/CMakeCache.txt) { Copy-Item _Build/windows/CMakeCache.txt ci-logs/ }
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sillicene-Windows-diagnostics
+          path: ci-logs/
+          retention-days: 30
+          if-no-files-found: warn
 
   release:
     name: Release sillicene
