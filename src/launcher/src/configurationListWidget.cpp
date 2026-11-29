@@ -74,9 +74,12 @@
 
 #include "ui_configuration_list_widget.h"
 
-constexpr char CONF_FILE_NAME[]    = "Kyty.ini";
-constexpr char CONF_ORG_NAME[]     = "Kyty";
-constexpr char CONF_APP_NAME[]     = "Kyty";
+constexpr char CONF_FILE_NAME[]        = "sillicene.ini";
+constexpr char CONF_ORG_NAME[]         = "sillicene";
+constexpr char CONF_APP_NAME[]         = "sillicene";
+constexpr char LEGACY_CONF_FILE_NAME[] = "Kyty.ini";
+constexpr char LEGACY_CONF_ORG_NAME[]  = "Kyty";
+constexpr char LEGACY_CONF_APP_NAME[]  = "Kyty";
 constexpr char CONF_SECTION_NAME[] = "GameConfigurations";
 constexpr char CONF_LAUNCHER[]     = "Launcher";
 constexpr char CONF_GAME_DIR[]     = "game_dir";
@@ -85,6 +88,35 @@ constexpr char CONF_ADDONS_DIR[]   = "addons_dir";
 constexpr char CONF_ADDCONT[]      = "AdditionalContent";
 constexpr char CONF_GLOBAL[]       = "GlobalConfiguration";
 constexpr char SAVE_DATA_DIR[]     = "_SaveData";
+
+// Older builds kept their settings as Kyty: a portable Kyty.ini next to the
+// launcher and a system-scope Kyty.ini (C:\ProgramData\Kyty on Windows). Move
+// them once so an update keeps the configured games and global settings.
+static void MigrateLegacySettings() {
+	const QFileInfo portable_current(QDir(".").absoluteFilePath(CONF_FILE_NAME));
+	const QFileInfo portable_legacy(QDir(".").absoluteFilePath(LEGACY_CONF_FILE_NAME));
+	if (!portable_current.exists() && portable_legacy.isFile()) {
+		QFile::rename(portable_legacy.absoluteFilePath(), portable_current.absoluteFilePath());
+	}
+
+	const QSettings current(QSettings::IniFormat, QSettings::SystemScope, CONF_ORG_NAME,
+	                        CONF_APP_NAME);
+	const QSettings legacy(QSettings::IniFormat, QSettings::SystemScope, LEGACY_CONF_ORG_NAME,
+	                       LEGACY_CONF_APP_NAME);
+	const QString current_path = current.fileName();
+	const QString legacy_path  = legacy.fileName();
+	if (current_path == legacy_path || QFileInfo::exists(current_path) ||
+	    !QFileInfo::exists(legacy_path)) {
+		return;
+	}
+	QDir().mkpath(QFileInfo(current_path).absolutePath());
+	if (QFile::rename(legacy_path, current_path)) {
+		// The old directory is empty now; remove it instead of leaving Kyty behind.
+		QDir().rmdir(QFileInfo(legacy_path).absolutePath());
+	} else {
+		QFile::copy(legacy_path, current_path);
+	}
+}
 
 static QString NormalizeGameDirectory(const QString& dir) {
 	const auto trimmed = dir.trimmed();
@@ -273,6 +305,7 @@ ConfigurationListWidget::ConfigurationListWidget(QWidget* parent)
 	connect(m_compatibility, &CompatibilityDatabase::Updated, this,
 	        &ConfigurationListWidget::ApplyCompatibility);
 
+	MigrateLegacySettings();
 	ReadSettings();
 	m_ui->grid_size_slider->setVisible(m_ui->grid_view_button->isChecked());
 	const int grid_size = m_ui->grid_size_slider->value();
@@ -378,10 +411,17 @@ void ConfigurationListWidget::WriteSettings() {
 }
 
 void ConfigurationListWidget::ReadSettings() {
-	QFile                      file = QFile(QDir(".").absoluteFilePath(CONF_FILE_NAME));
+	QString portable_path = QDir(".").absoluteFilePath(CONF_FILE_NAME);
+	if (!QFileInfo::exists(portable_path)) {
+		const auto legacy_path = QDir(".").absoluteFilePath(LEGACY_CONF_FILE_NAME);
+		if (QFileInfo::exists(legacy_path)) {
+			portable_path = legacy_path;
+		}
+	}
+	QFile                      file = QFile(portable_path);
 	std::unique_ptr<QSettings> s;
 	if (file.exists()) {
-		s = std::make_unique<QSettings>(CONF_FILE_NAME, QSettings::IniFormat);
+		s = std::make_unique<QSettings>(portable_path, QSettings::IniFormat);
 	} else {
 #ifdef __linux__
 		s = std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, CONF_ORG_NAME,

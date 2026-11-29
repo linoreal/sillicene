@@ -31,7 +31,7 @@ add_executable(launcher WIN32 ${launcher_sources})
 
 
 target_link_libraries(launcher Qt6::Concurrent Qt6::Network Qt6::Widgets Vulkan::Headers SDL3::SDL3-static
-	LibAtrac9 kyty_git_version common FFmpeg::ffmpeg)
+	LibAtrac9 sillicene_git_version common FFmpeg::ffmpeg)
 if(WIN32)
 target_link_libraries(launcher setupapi)
 endif()
@@ -58,7 +58,7 @@ add_executable(launcher_cheat_tests EXCLUDE_FROM_ALL
 	src/cheatFile.cpp
 	src/cheatRepository.cpp
 )
-target_link_libraries(launcher_cheat_tests Qt6::Network FFmpeg::ffmpeg kyty_test_gtest)
+target_link_libraries(launcher_cheat_tests Qt6::Network FFmpeg::ffmpeg sillicene_test_gtest)
 target_include_directories(launcher_cheat_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set_target_properties(launcher_cheat_tests PROPERTIES AUTOMOC ON)
 
@@ -68,16 +68,16 @@ endif()
 
 add_custom_target(stage_updater
 	COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:launcher>
-	COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:kyty_updater>
-		$<TARGET_FILE_DIR:launcher>/$<TARGET_FILE_NAME:kyty_updater>
-	DEPENDS kyty_updater
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:sillicene_updater>
+		$<TARGET_FILE_DIR:launcher>/$<TARGET_FILE_NAME:sillicene_updater>
+	DEPENDS sillicene_updater
 	VERBATIM)
-add_dependencies(launcher kyty_emulator stage_updater)
+add_dependencies(launcher sillicene_emulator stage_updater)
 
 if(KYTY_CLANG_CL)
 	add_custom_command(TARGET launcher POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_PDB_FILE:kyty_emulator> $<TARGET_FILE_DIR:launcher>/$<TARGET_PDB_FILE_NAME:kyty_emulator>
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE_DIR:kyty_emulator>/${KYTY_EMULATOR_MAP_NAME} $<TARGET_FILE_DIR:launcher>/${KYTY_EMULATOR_MAP_NAME}
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_PDB_FILE:sillicene_emulator> $<TARGET_FILE_DIR:launcher>/$<TARGET_PDB_FILE_NAME:sillicene_emulator>
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE_DIR:sillicene_emulator>/${KYTY_EMULATOR_MAP_NAME} $<TARGET_FILE_DIR:launcher>/${KYTY_EMULATOR_MAP_NAME}
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_THIRD_PARTY_DIR}/winpthread/bin/libwinpthread-1.dll" $<TARGET_FILE_DIR:launcher>/libwinpthread-1.dll
 	)
 endif()
@@ -103,7 +103,7 @@ set(launcher_name "sillicene_launcher")
 set_target_properties(launcher PROPERTIES OUTPUT_NAME ${launcher_name})
 
 install(TARGETS launcher RUNTIME DESTINATION .)
-install(TARGETS kyty_updater RUNTIME DESTINATION .)
+install(TARGETS sillicene_updater RUNTIME DESTINATION .)
 
 if(WIN32)
     install(CODE "

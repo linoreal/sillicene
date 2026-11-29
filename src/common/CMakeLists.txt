@@ -38,7 +38,7 @@ target_link_libraries(common
 		Tracy::TracyClient
 	PRIVATE
 		cpuinfo
-		kyty_git_version
+		sillicene_git_version
 		spdlog::spdlog
 		ZArchive::zarchive
 		nlohmann_json::nlohmann_json

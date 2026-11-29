@@ -166,7 +166,7 @@ configure_file(
 
 find_package(Git)
 
-add_custom_target(KytyGitVersion
+add_custom_target(SilliceneGitVersion
 	COMMAND ${CMAKE_COMMAND}
 		-D INPUT_FILE=${KYTY_SOURCE_DIR}/kytyGitVersion.h.in
 		-D OUTPUT_FILE=${PROJECT_BINARY_DIR}/kytyGitVersion.h
@@ -186,17 +186,17 @@ add_custom_target(KytyGitVersion
 	COMMENT "Generate kytyGitVersion.h and kytyBuildNumber.h"
 )
 
-add_library(kyty_git_version INTERFACE)
-add_dependencies(kyty_git_version KytyGitVersion)
+add_library(sillicene_git_version INTERFACE)
+add_dependencies(sillicene_git_version SilliceneGitVersion)
 
 if (CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0.0)
 	list(APPEND KYTY_IWYU
-		kyty_emulator
+		sillicene_emulator
 		common
 		#launcher
 	)
 	list(APPEND KYTY_CLANG_TIDY
-		kyty_emulator
+		sillicene_emulator
 		#common
 		launcher
 	)
@@ -406,10 +406,11 @@ set(spatial_renderer_src
 	"${KYTY_SOURCE_DIR}/libs/audioSpeakerArray.cpp"
 )
 list(REMOVE_ITEM kyty_emulator_src ${spatial_renderer_src})
-add_library(kyty_spatial_audio STATIC ${spatial_renderer_src})
-target_link_libraries(kyty_spatial_audio PRIVATE common OpenAL::OpenAL)
+add_library(sillicene_spatial_audio STATIC ${spatial_renderer_src})
+set_target_properties(sillicene_spatial_audio PROPERTIES OUTPUT_NAME kyty_spatial_audio)
+target_link_libraries(sillicene_spatial_audio PRIVATE common OpenAL::OpenAL)
 
-set(kyty_emulator_link_libraries common Vulkan::Headers SPIRV-Tools-static SDL3::SDL3-static kyty_spatial_audio imgui xxhash FFmpeg::ffmpeg fmt::fmt nlohmann_json::nlohmann_json LibAtrac9 kyty_git_version Zydis::Zydis xbyak::xbyak opus OpenXR::openxr_loader libzstd_static)
+set(kyty_emulator_link_libraries common Vulkan::Headers SPIRV-Tools-static SDL3::SDL3-static sillicene_spatial_audio imgui xxhash FFmpeg::ffmpeg fmt::fmt nlohmann_json::nlohmann_json LibAtrac9 sillicene_git_version Zydis::Zydis xbyak::xbyak opus OpenXR::openxr_loader libzstd_static)
 
 # Linux system libraries.
 if(LINUX)
@@ -530,7 +531,7 @@ add_executable(slot_vector_tests EXCLUDE_FROM_ALL
 target_include_directories(slot_vector_tests PRIVATE ${inc_headers})
 
 add_executable(common_tests EXCLUDE_FROM_ALL "${KYTY_TESTS_DIR}/CommonTests.cpp")
-target_link_libraries(common_tests common kyty_test_gtest)
+target_link_libraries(common_tests common sillicene_test_gtest)
 
 add_executable(ime_dialog_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/ImeDialogTests.cpp"
@@ -579,11 +580,11 @@ add_executable(audio_out2_port_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/libs/libAudio2.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp"
 )
-target_link_libraries(audio_out2_port_tests common fmt::fmt kyty_spatial_audio)
+target_link_libraries(audio_out2_port_tests common fmt::fmt sillicene_spatial_audio)
 target_include_directories(audio_out2_port_tests PRIVATE ${inc_headers})
 
 add_executable(audio_out_timing_tests EXCLUDE_FROM_ALL "${KYTY_TESTS_DIR}/AudioOutTimingTests.cpp")
-target_link_libraries(audio_out_timing_tests common fmt::fmt SDL3::SDL3-static kyty_spatial_audio)
+target_link_libraries(audio_out_timing_tests common fmt::fmt SDL3::SDL3-static sillicene_spatial_audio)
 target_include_directories(audio_out_timing_tests PRIVATE ${inc_headers})
 
 add_executable(ngs2_sampler_tests EXCLUDE_FROM_ALL
@@ -603,7 +604,7 @@ target_include_directories(ajm_resample_tests PRIVATE ${inc_headers})
 add_executable(pad_haptics_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/PadHapticsTests.cpp"
 )
-target_link_libraries(pad_haptics_tests common fmt::fmt SDL3::SDL3-static opus kyty_spatial_audio)
+target_link_libraries(pad_haptics_tests common fmt::fmt SDL3::SDL3-static opus sillicene_spatial_audio)
 target_include_directories(pad_haptics_tests PRIVATE ${inc_headers})
 
 add_executable(controller_settings_tests EXCLUDE_FROM_ALL
@@ -659,7 +660,7 @@ add_executable(rtc_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/libs/libRtc.cpp"
 	"${KYTY_SOURCE_DIR}/loader/symbolDatabase.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp")
-target_link_libraries(rtc_tests common kyty_test_gtest)
+target_link_libraries(rtc_tests common sillicene_test_gtest)
 target_include_directories(rtc_tests PRIVATE ${inc_headers})
 
 add_executable(playgo_tests EXCLUDE_FROM_ALL
@@ -668,7 +669,7 @@ add_executable(playgo_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/loader/symbolDatabase.cpp"
 	"${KYTY_SOURCE_DIR}/loader/systemContent.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp")
-target_link_libraries(playgo_tests common nlohmann_json::nlohmann_json kyty_test_gtest)
+target_link_libraries(playgo_tests common nlohmann_json::nlohmann_json sillicene_test_gtest)
 target_include_directories(playgo_tests PRIVATE ${inc_headers})
 
 add_executable(vr_tracker2_tests EXCLUDE_FROM_ALL
@@ -676,7 +677,7 @@ add_executable(vr_tracker2_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/libs/libVrTracker2.cpp"
 	"${KYTY_SOURCE_DIR}/loader/symbolDatabase.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp")
-target_link_libraries(vr_tracker2_tests common kyty_test_gtest)
+target_link_libraries(vr_tracker2_tests common sillicene_test_gtest)
 target_include_directories(vr_tracker2_tests PRIVATE ${inc_headers})
 
 add_executable(font_tests EXCLUDE_FROM_ALL
@@ -684,12 +685,12 @@ add_executable(font_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/libs/libFont.cpp"
 	"${KYTY_SOURCE_DIR}/loader/symbolDatabase.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp")
-target_link_libraries(font_tests common SDL3::SDL3-static FFmpeg::ffmpeg kyty_test_gtest)
+target_link_libraries(font_tests common SDL3::SDL3-static FFmpeg::ffmpeg sillicene_test_gtest)
 target_include_directories(font_tests PRIVATE ${inc_headers})
 target_compile_definitions(font_tests PRIVATE KYTY_NOTO_SANS_DIR="${KYTY_NOTO_SANS_DIR}")
 
 add_executable(splash_animation_tests EXCLUDE_FROM_ALL "${KYTY_TESTS_DIR}/SplashAnimationTests.cpp")
-target_link_libraries(splash_animation_tests kyty_test_gtest)
+target_link_libraries(splash_animation_tests sillicene_test_gtest)
 target_include_directories(splash_animation_tests PRIVATE ${inc_headers})
 
 add_executable(event_queue_lifetime_tests EXCLUDE_FROM_ALL
@@ -706,7 +707,7 @@ add_kyty_full_emulator_test(kernel_file_system_tests
 target_link_libraries(kernel_file_system_tests ZArchive::zarchive)
 
 add_kyty_full_emulator_test(kernel_module_info_tests "${KYTY_TESTS_DIR}/KernelModuleInfoTests.cpp")
-target_link_libraries(kernel_module_info_tests kyty_test_gtest)
+target_link_libraries(kernel_module_info_tests sillicene_test_gtest)
 
 add_executable(sync_on_address_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/SyncOnAddressTests.cpp"
@@ -743,34 +744,35 @@ foreach(test_shader gpu_test_ms_depth gpu_test_ray_query)
 endforeach()
 
 add_kyty_full_emulator_test(virtual_memory_allocation_tests "${KYTY_TESTS_DIR}/VirtualMemoryAllocationTests.cpp")
-add_library(kyty_test_gtest STATIC EXCLUDE_FROM_ALL
+add_library(sillicene_test_gtest STATIC EXCLUDE_FROM_ALL
 	"${KYTY_THIRD_PARTY_DIR}/fmt/test/gtest/gmock-gtest-all.cc")
-target_include_directories(kyty_test_gtest PUBLIC "${KYTY_THIRD_PARTY_DIR}/fmt/test/gtest")
+set_target_properties(sillicene_test_gtest PROPERTIES OUTPUT_NAME kyty_test_gtest)
+target_include_directories(sillicene_test_gtest PUBLIC "${KYTY_THIRD_PARTY_DIR}/fmt/test/gtest")
 target_sources(virtual_memory_allocation_tests PRIVATE "${KYTY_TESTS_DIR}/TrinityTests.cpp")
-target_link_libraries(virtual_memory_allocation_tests kyty_test_gtest)
+target_link_libraries(virtual_memory_allocation_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(net_resolver_tests "${KYTY_TESTS_DIR}/NetResolverTests.cpp")
-target_link_libraries(net_resolver_tests kyty_test_gtest)
+target_link_libraries(net_resolver_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(agc_tests "${KYTY_TESTS_DIR}/AgcTests.cpp")
-target_link_libraries(agc_tests kyty_test_gtest)
+target_link_libraries(agc_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(kernel_thread_tests "${KYTY_TESTS_DIR}/KernelThreadTests.cpp")
-target_link_libraries(kernel_thread_tests kyty_test_gtest)
+target_link_libraries(kernel_thread_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(kernel_event_flag_tests "${KYTY_TESTS_DIR}/KernelEventFlagTests.cpp")
-target_link_libraries(kernel_event_flag_tests kyty_test_gtest)
+target_link_libraries(kernel_event_flag_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(video_dec2_tests "${KYTY_TESTS_DIR}/VideoDec2Tests.cpp")
-target_link_libraries(video_dec2_tests kyty_test_gtest)
+target_link_libraries(video_dec2_tests sillicene_test_gtest)
 
 add_kyty_full_emulator_test(user_service_tests "${KYTY_TESTS_DIR}/UserServiceTests.cpp")
-target_link_libraries(user_service_tests kyty_test_gtest)
+target_link_libraries(user_service_tests sillicene_test_gtest)
 
 add_executable(dlss_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/DlssTests.cpp"
 	"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/upscaler/dlss.cpp")
-target_link_libraries(dlss_tests common Vulkan::Headers SDL3::SDL3-static kyty_test_gtest)
+target_link_libraries(dlss_tests common Vulkan::Headers SDL3::SDL3-static sillicene_test_gtest)
 target_include_directories(dlss_tests PRIVATE ${inc_headers})
 
 if (WIN32)
@@ -778,7 +780,7 @@ if (WIN32)
 		"${KYTY_TESTS_DIR}/FsrTests.cpp"
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/upscaler/dlss.cpp"
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/upscaler/fsr.cpp")
-	target_link_libraries(fsr_tests common Vulkan::Headers SDL3::SDL3-static kyty_test_gtest)
+	target_link_libraries(fsr_tests common Vulkan::Headers SDL3::SDL3-static sillicene_test_gtest)
 	target_include_directories(fsr_tests PRIVATE ${inc_headers})
 endif()
 
@@ -787,7 +789,7 @@ add_executable(psml_tests EXCLUDE_FROM_ALL
 	"${KYTY_SOURCE_DIR}/libs/libPsml.cpp"
 	"${KYTY_SOURCE_DIR}/loader/symbolDatabase.cpp"
 	"${KYTY_SOURCE_DIR}/loader/timer.cpp")
-target_link_libraries(psml_tests common kyty_test_gtest)
+target_link_libraries(psml_tests common sillicene_test_gtest)
 target_include_directories(psml_tests PRIVATE ${inc_headers})
 target_compile_definitions(virtual_memory_allocation_tests PRIVATE
 	KYTY_VIRTUAL_MEMORY_ALLOCATION_TESTS=1)
@@ -795,7 +797,7 @@ target_compile_definitions(virtual_memory_allocation_tests PRIVATE
 add_executable(gpu_blit_shader_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/GpuBlitShaderTests.cpp"
 	"${gpu_blit_generated_dir}/gpu_mesh_indirect_spv.h")
-target_link_libraries(gpu_blit_shader_tests kyty_test_gtest Vulkan::Headers)
+target_link_libraries(gpu_blit_shader_tests sillicene_test_gtest Vulkan::Headers)
 target_include_directories(gpu_blit_shader_tests PRIVATE ${inc_headers})
 
 # These tests use exceptions.
@@ -808,14 +810,14 @@ endif()
 
 if(BUILD_TESTING)
 	add_test(NAME emulator_user_name_cli
-	         COMMAND $<TARGET_FILE:kyty_emulator> --help --user-name 1234567890123456)
+	         COMMAND $<TARGET_FILE:sillicene_emulator> --help --user-name 1234567890123456)
 	add_test(NAME emulator_user_name_too_long
-	         COMMAND $<TARGET_FILE:kyty_emulator> --help --user-name 12345678901234567)
+	         COMMAND $<TARGET_FILE:sillicene_emulator> --help --user-name 12345678901234567)
 	set_tests_properties(emulator_user_name_too_long PROPERTIES WILL_FAIL TRUE)
 	add_test(NAME emulator_present_mode_cli
-	         COMMAND $<TARGET_FILE:kyty_emulator> --help --present-mode Immediate)
+	         COMMAND $<TARGET_FILE:sillicene_emulator> --help --present-mode Immediate)
 	add_test(NAME emulator_present_mode_invalid
-	         COMMAND $<TARGET_FILE:kyty_emulator> --help --present-mode Invalid)
+	         COMMAND $<TARGET_FILE:sillicene_emulator> --help --present-mode Invalid)
 	set_tests_properties(emulator_present_mode_invalid PROPERTIES WILL_FAIL TRUE)
 	add_test(NAME ime_dialog COMMAND $<TARGET_FILE:ime_dialog_tests>)
 	add_test(NAME shader_cfg COMMAND $<TARGET_FILE:shader_cfg_tests>)
@@ -938,7 +940,7 @@ if(BUILD_TESTING)
 	add_test(NAME buffer_cache_ranges
 		COMMAND $<TARGET_FILE:shader_recompiler_compute_tests> --buffer-cache-range-only)
 
-	add_custom_target(kyty_tests DEPENDS
+	add_custom_target(sillicene_tests DEPENDS
 		ime_dialog_tests
 		shader_cfg_tests
 		scalar_provenance_tests
@@ -996,43 +998,46 @@ if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
 	if(BUILD_TESTING)
 		add_test(NAME macos_sse4a COMMAND $<TARGET_FILE:macos_sse4a_tests>)
 		set_tests_properties(macos_sse4a PROPERTIES TIMEOUT 15)
-		add_dependencies(kyty_tests macos_sse4a_tests)
+		add_dependencies(sillicene_tests macos_sse4a_tests)
 	endif()
 endif()
 
-add_executable(kyty_emulator "${KYTY_SOURCE_DIR}/main.cpp" ${kyty_emulator_src})
+add_executable(sillicene_emulator "${KYTY_SOURCE_DIR}/main.cpp" ${kyty_emulator_src})
 if(WIN32)
-	set_target_properties(kyty_emulator PROPERTIES OUTPUT_NAME sillicene)
-	# The linker writes kyty_emulator.pdb explicitly (see /PDB below); keep the
-	# target property in sync so $<TARGET_PDB_FILE:kyty_emulator> resolves.
-	set_target_properties(kyty_emulator PROPERTIES PDB_NAME kyty_emulator)
+	set_target_properties(sillicene_emulator PROPERTIES OUTPUT_NAME sillicene)
+	# The linker writes sillicene_emulator.pdb explicitly (see /PDB below); keep the
+	# target property in sync so $<TARGET_PDB_FILE:sillicene_emulator> resolves.
+	set_target_properties(sillicene_emulator PROPERTIES PDB_NAME sillicene_emulator)
+else()
+	# The updater looks for kyty_emulator on these platforms.
+	set_target_properties(sillicene_emulator PROPERTIES OUTPUT_NAME kyty_emulator)
 endif()
-configure_macos_guest_address_space(kyty_emulator)
+configure_macos_guest_address_space(sillicene_emulator)
 
 set(KYTY_TROPHY_UNLOCK_SOUND "${CMAKE_CURRENT_SOURCE_DIR}/assets/sounds/trophy-unlock.wav")
-add_custom_target(kyty_trophy_sound
-	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:kyty_emulator>/assets/sounds"
+add_custom_target(sillicene_trophy_sound
+	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:sillicene_emulator>/assets/sounds"
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_TROPHY_UNLOCK_SOUND}"
-		"$<TARGET_FILE_DIR:kyty_emulator>/assets/sounds/trophy-unlock.wav"
+		"$<TARGET_FILE_DIR:sillicene_emulator>/assets/sounds/trophy-unlock.wav"
 	VERBATIM)
-add_dependencies(kyty_emulator kyty_trophy_sound)
+add_dependencies(sillicene_emulator sillicene_trophy_sound)
 install(FILES "${KYTY_TROPHY_UNLOCK_SOUND}" DESTINATION assets/sounds)
 
 set(KYTY_SILLICENE_SPLASH_IMAGE "${CMAKE_CURRENT_SOURCE_DIR}/assets/images/sillicene-splash.png")
-add_custom_target(kyty_sillicene_splash_image
-	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:kyty_emulator>/assets/images"
+add_custom_target(sillicene_splash_image
+	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:sillicene_emulator>/assets/images"
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_SILLICENE_SPLASH_IMAGE}"
-		"$<TARGET_FILE_DIR:kyty_emulator>/assets/images/sillicene-splash.png"
+		"$<TARGET_FILE_DIR:sillicene_emulator>/assets/images/sillicene-splash.png"
 	VERBATIM)
-add_dependencies(kyty_emulator kyty_sillicene_splash_image)
+add_dependencies(sillicene_emulator sillicene_splash_image)
 install(FILES "${KYTY_SILLICENE_SPLASH_IMAGE}" DESTINATION assets/images)
 
-add_custom_target(kyty_touch_cursors
+add_custom_target(sillicene_touch_cursors
 	COMMAND ${CMAKE_COMMAND} -E copy_directory
 		"${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors"
-		"$<TARGET_FILE_DIR:kyty_emulator>/assets/cursors"
+		"$<TARGET_FILE_DIR:sillicene_emulator>/assets/cursors"
 	VERBATIM)
-add_dependencies(kyty_emulator kyty_touch_cursors)
+add_dependencies(sillicene_emulator sillicene_touch_cursors)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors" DESTINATION assets)
 
 set(KYTY_NOTO_SANS_FONTS
@@ -1040,58 +1045,58 @@ set(KYTY_NOTO_SANS_FONTS
 	"${KYTY_NOTO_SANS_DIR}/NotoSans-Bold.ttf"
 	"${KYTY_NOTO_SANS_DIR}/NotoSans-Italic.ttf"
 	"${KYTY_NOTO_SANS_DIR}/NotoSans-BoldItalic.ttf")
-add_custom_target(kyty_noto_sans_fonts
-	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:kyty_emulator>/assets/fonts"
+add_custom_target(sillicene_noto_sans_fonts
+	COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:sillicene_emulator>/assets/fonts"
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${KYTY_NOTO_SANS_FONTS}
-		"$<TARGET_FILE_DIR:kyty_emulator>/assets/fonts"
+		"$<TARGET_FILE_DIR:sillicene_emulator>/assets/fonts"
 	VERBATIM)
-add_dependencies(kyty_emulator kyty_noto_sans_fonts)
+add_dependencies(sillicene_emulator sillicene_noto_sans_fonts)
 install(FILES ${KYTY_NOTO_SANS_FONTS} DESTINATION assets/fonts)
 
-target_link_libraries(kyty_emulator ${kyty_emulator_link_libraries})
+target_link_libraries(sillicene_emulator ${kyty_emulator_link_libraries})
 if (WIN32)
-	target_link_libraries(kyty_emulator opengl32)
-	target_link_libraries(kyty_emulator iphlpapi)
-	target_link_libraries(kyty_emulator setupapi)
-	target_link_libraries(kyty_emulator ws2_32)
-	target_link_libraries(kyty_emulator dxgi)
+	target_link_libraries(sillicene_emulator opengl32)
+	target_link_libraries(sillicene_emulator iphlpapi)
+	target_link_libraries(sillicene_emulator setupapi)
+	target_link_libraries(sillicene_emulator ws2_32)
+	target_link_libraries(sillicene_emulator dxgi)
 endif()
 if (KYTY_CLANG_CL)
-	target_link_libraries(kyty_emulator onecore)
+	target_link_libraries(sillicene_emulator onecore)
 endif()
 if (CLANG AND NOT KYTY_CLANG_CL)
-	target_link_libraries(kyty_emulator pthread)
+	target_link_libraries(sillicene_emulator pthread)
 endif()
 # dlopen/dlsym/dladdr for RenderDoc.
-target_link_libraries(kyty_emulator ${CMAKE_DL_LIBS})
-target_include_directories(kyty_emulator PRIVATE ${inc_headers})
+target_link_libraries(sillicene_emulator ${CMAKE_DL_LIBS})
+target_include_directories(sillicene_emulator PRIVATE ${inc_headers})
 
-clang_tidy_check(kyty_emulator "" "${check_headers}" "${inc_headers}")
+clang_tidy_check(sillicene_emulator "" "${check_headers}" "${inc_headers}")
 
-include_what_you_use(kyty_emulator "${inc_headers}")
+include_what_you_use(sillicene_emulator "${inc_headers}")
 
 set(KYTY_EMULATOR_MAP_NAME "kyty_emulator_${KYTY_COMPILER_ID}_${KYTY_LINKER_ID}.map")
 
 set(KYTY_EMULATOR_MAP_LINK_PATH "${CMAKE_CURRENT_BINARY_DIR}/${KYTY_EMULATOR_MAP_NAME}")
-set(KYTY_EMULATOR_PDB_LINK_PATH "${CMAKE_CURRENT_BINARY_DIR}/kyty_emulator.pdb")
+set(KYTY_EMULATOR_PDB_LINK_PATH "${CMAKE_CURRENT_BINARY_DIR}/sillicene_emulator.pdb")
 
 if(KYTY_CLANG_CL)
-	target_link_options(kyty_emulator PRIVATE
+	target_link_options(sillicene_emulator PRIVATE
 		"/DYNAMICBASE:NO"
 		"/DEBUG:FULL"
 		"/PDB:${KYTY_EMULATOR_PDB_LINK_PATH}"
 		"/lldmap:${KYTY_EMULATOR_MAP_LINK_PATH}"
 	)
-	add_custom_command(TARGET kyty_emulator POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_THIRD_PARTY_DIR}/winpthread/bin/libwinpthread-1.dll" $<TARGET_FILE_DIR:kyty_emulator>/libwinpthread-1.dll)
+	add_custom_command(TARGET sillicene_emulator POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${KYTY_THIRD_PARTY_DIR}/winpthread/bin/libwinpthread-1.dll" $<TARGET_FILE_DIR:sillicene_emulator>/libwinpthread-1.dll)
 elseif(WIN32 OR LINUX)
-	set_target_properties(kyty_emulator PROPERTIES LINK_FLAGS "${KYTY_LD_OPTIONS}")
+	set_target_properties(sillicene_emulator PROPERTIES LINK_FLAGS "${KYTY_LD_OPTIONS}")
 	# LINK_FLAGS is a space-delimited string: a -Map path containing spaces would
 	# be split into bogus arguments, so pass it as a discrete link option instead.
-	target_link_options(kyty_emulator PRIVATE "-Wl,-Map=${KYTY_EMULATOR_MAP_LINK_PATH}")
+	target_link_options(sillicene_emulator PRIVATE "-Wl,-Map=${KYTY_EMULATOR_MAP_LINK_PATH}")
 endif()
 
 if(LINUX)
-    target_link_options(kyty_emulator PRIVATE
+    target_link_options(sillicene_emulator PRIVATE
         $<$<CONFIG:Release>:-Wl,--strip-all>
     )
 endif()
@@ -1101,20 +1106,20 @@ if(APPLE)
 	# runs guest code under Rosetta. That requires the JIT / unsigned-executable-memory
 	# entitlements, so re-sign the binary after every link (an unsigned/relinked binary
 	# reverts to the hardened defaults and aborts when it first executes written code).
-	add_custom_command(TARGET kyty_emulator POST_BUILD
+	add_custom_command(TARGET sillicene_emulator POST_BUILD
 		COMMAND codesign -s - --force --options runtime
 			--entitlements "${KYTY_SOURCE_DIR}/macos_jit.entitlements"
-			$<TARGET_FILE:kyty_emulator>
-		COMMENT "Codesign kyty_emulator with JIT entitlements (macOS)")
+			$<TARGET_FILE:sillicene_emulator>
+		COMMENT "Codesign sillicene_emulator with JIT entitlements (macOS)")
 endif()
 
-install(TARGETS kyty_emulator DESTINATION .)
+install(TARGETS sillicene_emulator DESTINATION .)
 if(KYTY_BUILD_LAUNCHER)
 	add_subdirectory("${KYTY_SOURCE_DIR}/launcher" "${CMAKE_CURRENT_BINARY_DIR}/launcher")
 
 	if(LINUX)
 		target_link_options(launcher PRIVATE $<$<CONFIG:Release>:-Wl,--strip-all>)
-		target_link_options(kyty_updater PRIVATE $<$<CONFIG:Release>:-Wl,--strip-all>)
+		target_link_options(sillicene_updater PRIVATE $<$<CONFIG:Release>:-Wl,--strip-all>)
 	endif()
 endif()
 if(KYTY_CLANG_CL)
