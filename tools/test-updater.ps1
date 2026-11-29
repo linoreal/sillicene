@@ -7,7 +7,9 @@
     GitHub publishes, extracts it, and runs `kyty_updater.exe --validate`
     against the payload. With -Install it also copies an installation to a
     temporary directory and performs a real `--install`, then stops the
-    launcher the updater restarts.
+    launcher the updater restarts. The restarted launcher consumes
+    `.kyty-update-result` before it shows its dialog, so the install is judged
+    by the exit code, the installed launcher hash and the absence of a lock.
 
     The repository may be private: the script uses GITHUB_TOKEN when set and
     otherwise asks the Git credential helper for github.com credentials.
@@ -215,27 +217,25 @@ if ($Install) {
     & $updater --install $payloadRoot $install $launcherRel $helper.Id $WorkDir
     $installExit = $LASTEXITCODE
 
-    Start-Sleep -Seconds 3
-    Get-Process -Name 'sillicene_launcher' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($install, [StringComparison]::OrdinalIgnoreCase) } |
-        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 8
+    $restarted = @(Get-Process -Name 'sillicene_launcher' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($install, [StringComparison]::OrdinalIgnoreCase) })
+    $restarted | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 
     if ($installExit -ne 0) {
         Stop-Test "install failed with exit code $installExit"
     }
-    $result = Join-Path $install '.kyty-update-result'
-    if (-not (Test-Path -LiteralPath $result)) {
-        Stop-Test 'install did not record a result file'
+    if ($restarted.Count -ne 1) {
+        Stop-Test "expected the updated launcher to restart once, got $($restarted.Count)"
     }
-    $status = (Get-Content -LiteralPath $result -TotalCount 1).Trim()
-    if ($status -ne 'success') {
-        Stop-Test "install reported '$status': $((Get-Content -LiteralPath $result -Raw).Trim())"
+    if (Test-Path -LiteralPath (Join-Path $install '.kyty-update-lock')) {
+        Stop-Test 'install left its lock directory behind'
     }
     if ((Get-FileHash -LiteralPath (Join-Path $install $launcherRel) -Algorithm SHA256).Hash -ne
         (Get-FileHash -LiteralPath (Join-Path $payloadRoot $launcherRel) -Algorithm SHA256).Hash) {
         Stop-Test 'installed launcher does not match the payload'
     }
-    Write-Ok 'install replaced the launcher and recorded success'
+    Write-Ok 'install replaced the launcher and restarted it'
 }
 
 Write-Host ''

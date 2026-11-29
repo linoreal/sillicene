@@ -4,9 +4,11 @@ Versions use `0.2.0+DDMMYYYY.BBBB`, where `DDMMYYYY` is the UTC build date and `
 build total. Release tags and package names use the same numbers: `sillicene-DDMMYYYY.BBBB` and
 `sillicene-DDMMYYYY.BBBB-Windows-x64.zip`.
 
-## 0.2.0+29112026.0008
+## 0.2.0+29112026
 
-First packaged release of the fork. Windows x64 only.
+First packaged release of the fork. Windows x64 only. Each CI run appends its own build
+total, so the exact version is reported by the launcher and by the release tag
+(`sillicene-29112026.BBBB`).
 
 ### Emulator
 
