@@ -4,6 +4,7 @@
 #include <winhttp.h>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <charconv>
 #include <cstdio>
 #include <string>
@@ -15,20 +16,26 @@ struct HttpHandle {
 	~HttpHandle() { if (value) WinHttpCloseHandle(value); }
 };
 
-unsigned long long BuildNumber(std::string_view tag) {
-	if (!tag.starts_with("sillicene-") || tag.size() < 20 || tag[18] != '.') return 0;
-	for (char c : tag.substr(10, 8)) if (c < '0' || c > '9') return 0;
-	tag.remove_prefix(19);
-	unsigned long long number = 0;
-	const auto [end, error] = std::from_chars(tag.data(), tag.data() + tag.size(), number);
-	return error == std::errc{} && end == tag.data() + tag.size() ? number : 0;
+bool ParseVersion(std::string_view tag, std::array<unsigned long long, 3>& version) {
+	if (tag.starts_with("v")) tag.remove_prefix(1);
+	if (const auto metadata = tag.find('+'); metadata != std::string_view::npos) tag = tag.substr(0, metadata);
+	for (std::size_t i = 0; i < version.size(); ++i) {
+		const auto dot = tag.find('.');
+		if ((i < version.size() - 1) != (dot != std::string_view::npos)) return false;
+		const auto part = tag.substr(0, dot);
+		if (part.empty()) return false;
+		const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), version[i]);
+		if (error != std::errc{} || end != part.data() + part.size()) return false;
+		if (dot != std::string_view::npos) tag.remove_prefix(dot + 1);
+	}
+	return true;
 }
 }
 
 void CheckForReleaseUpdate() {
 #if defined(NDEBUG) && defined(KYTY_OFFICIAL_BUILD)
-	const auto current = BuildNumber(KYTY_RELEASE_TAG);
-	if (!current) return;
+	std::array<unsigned long long, 3> current{};
+	if (!ParseVersion(KYTY_RELEASE_TAG, current)) return;
 
 	HttpHandle session{WinHttpOpen(L"sillicene-update-check/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 	                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
@@ -58,7 +65,8 @@ void CheckForReleaseUpdate() {
 	const auto json = nlohmann::json::parse(body, nullptr, false);
 	if (!json.is_object() || !json.contains("tag_name") || !json["tag_name"].is_string()) return;
 	const auto tag = json["tag_name"].get<std::string>();
-	if (BuildNumber(tag) > current) {
+	std::array<unsigned long long, 3> latest{};
+	if (ParseVersion(tag, latest) && latest > current) {
 		std::printf("Update available: %s (current: %s)\nDownload manually: https://github.com/linoreal/sillicene/releases/latest\n",
 		            tag.c_str(), KYTY_RELEASE_TAG);
 	}
