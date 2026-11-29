@@ -1,95 +1,31 @@
 # sillicene
-kytyps5 fork, aimed to run a heavy popular game title that'll launch next year.
+kytyps5 fork aimed to improve compatibility for Grand Theft Auto VI.
 ---
-[![Build KytyPS5 (Windows)](https://img.shields.io/github/check-runs/KytyPS5/KytyPS5/main?nameFilter=Build%20KytyPS5%20%28Windows%29&label=Build%20KytyPS5%20%28Windows%29)](https://github.com/KytyPS5/KytyPS5/actions/workflows/build.yml)
-[![Build KytyPS5 (Linux)](https://img.shields.io/github/check-runs/KytyPS5/KytyPS5/main?nameFilter=Build%20KytyPS5%20%28Linux%29&label=Build%20KytyPS5%20%28Linux%29)](https://github.com/KytyPS5/KytyPS5/actions/workflows/build.yml)
-[![Build KytyPS5 (macOS)](https://img.shields.io/github/check-runs/KytyPS5/KytyPS5/main?nameFilter=Build%20KytyPS5%20%28macOS%29&label=Build%20KytyPS5%20%28macOS%29)](https://github.com/KytyPS5/KytyPS5/actions/workflows/build.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20macOS%20x86__64-0078D4.svg)](#system-requirements)
-[![Status](https://img.shields.io/badge/status-active%20development-orange.svg)](#current-status)
-[![License](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
-
 KytyPS5 is a free and open-source PlayStation 5 translation layer written in C++ for Windows
 and Linux, with experimental macOS support. It is based on a heavily modified version of
 [Kyty](https://github.com/InoriRus/Kyty). The project is in active development, and behavior
 can change significantly between builds.
 
 > [!IMPORTANT]
-> KytyPS5, sillicene is not affiliated with Sony Interactive Entertainment or PlayStation. The project does
-> not distribute games or copyrighted system software. Use only game files that you have obtained
+> KytyPS5, sillicene is not affiliated with Sony Interactive Entertainment or PlayStation, Take-Two Interactive or Rockstar Games.
+> The project does not distribute games or copyrighted system software. Use only game files that you have obtained
 > legally.
 
 ## Current Status
 
+Currently not getting past the loading screen, not sure if its a hardware issue.
 Development is currently focused on expanding game compatibility and improving boot reliability.
 External low-level emulation modules are neither required nor planned.
 
-Windows and Linux are the primary target platforms and receive the most testing.
-
-macOS support is experimental. The emulator is built for x86-64 and runs on Apple Silicon under
-Rosetta 2, with Vulkan provided by MoltenVK. A small number of titles have been verified in-game
-on Apple Silicon hardware; see [Building on macOS](#building-on-macos).
+Windows is the primary target platforms and receive the most testing.
 
 Community game test results are available in the
 [KytyPS5 Compatibility List](https://kytyps5.github.io/compatibility).
 
 ## Bugs and Issues
 
-Compatibility, stability, and performance can vary between versions. You may encounter crashes
-or graphical glitches, so please include the version you tested when reporting an issue.
-
-## Screenshots
-
-<table align="center">
-  <tr>
-    <td align="center">
-      <strong>Cyberpunk 2077</strong><br>
-      <img src="docs/screenshots/ps5-07.png" width="300" alt="Cyberpunk 2077 running in KytyPS5">
-    </td>
-    <td align="center">
-      <strong>MLB The Show 23</strong><br>
-      <img src="docs/screenshots/ps5-08.png" width="300" alt="MLB The Show 23 running in KytyPS5">
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <strong>Astro Bot</strong><br>
-      <img src="docs/screenshots/ps5-01.png" width="300" alt="Astro Bot running in KytyPS5">
-    </td>
-    <td align="center">
-      <strong>Saros</strong><br>
-      <img src="docs/screenshots/ps5-03.png" width="300" alt="Saros running in KytyPS5">
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <strong>Neptunia ReVerse</strong><br>
-      <img src="docs/screenshots/ps5-04.png" width="300" alt="Neptunia ReVerse running in KytyPS5">
-    </td>
-    <td align="center">
-      <strong>SILENT HILL: The Short Message</strong><br>
-      <img src="docs/screenshots/ps5-05.png" width="300" alt="SILENT HILL: The Short Message running in KytyPS5">
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <strong>Demon's Souls</strong><br>
-      <img src="docs/screenshots/ps5-02.png" width="300" alt="Demon's Souls running in KytyPS5">
-    </td>
-    <td align="center">
-      <strong>UFC 6</strong><br>
-      <img src="docs/screenshots/ps5-06.jpg" width="300" alt="UFC 6 running in KytyPS5">
-    </td>
-  </tr>
-</table>
-
-<p align="center"><em>And many more...</em></p>
-
-## Notable Forks
-
-These community forks bring KytyPS5 to other platforms.
-
-- [Cosmo/KytyPS5](https://github.com/Cosmo/KytyPS5) — Xbox Series X: Direct3D 12 renderer, sleek
-  controller-first interface, and local multiplayer for up to four players.
+Currently not getting past the loading screen, not sure if its a hardware issue as im testing this on a Ryzen 5 5500 & RTX 3050 6g
+with the game installed on a hdd.
 
 ## Contributing
 
@@ -102,53 +38,19 @@ issues first, then use the **Game Emulation Status Report** template and attach 
 
 Keep each PR focused. Name the affected game, describe the exact problem, and provide evidence showing what the change fixes.
 
-Windows and Linux are the primary target platforms, so changes to shared code should not
+Windows is the primary target platforms, so changes to shared code should not
 introduce regressions on either platform. Changes confined to a platform's own code paths
 only need to build on that platform. Because KytyPS5 is still evolving quickly, consider
 opening an issue before starting a large change.
 
-### Formatting
-
-Set up the clang-format hook after cloning.
-
-Install `pre-commit` using the method appropriate for your platform:
-
-- **Arch Linux / CachyOS:** `sudo pacman -S pre-commit`
-- **Other Linux / macOS / Windows:** `python -m pip install pre-commit`
-
-Then install the Git hook:
-
-```bash
-python -m pre_commit install --install-hooks
-```
-
-It formats staged `.cpp`, `.h`, and `.inc` files in `src`.
-
-## Developer Information
-
-The PS5 graphics architecture is based on AMD RDNA 2. Use AMD's
-[RDNA 2 Instruction Set Architecture Reference Guide (document 70648)](https://docs.amd.com/v/u/en-US/rdna2-shader-instruction-set-architecture)
-as the primary instruction-encoding reference when working on shader decoding and recompilation.
-
-Important areas of the codebase:
-
-- [`src/graphics/shader/recompiler`](src/graphics/shader/recompiler) — instruction decoding,
-  intermediate representation, control flow, resource tracking, and SPIR-V emission
-- [`src/graphics/guest_gpu`](src/graphics/guest_gpu) — PS5 (Prospero) GPU formats and command processing
-- [`src/graphics/host_gpu`](src/graphics/host_gpu) — Vulkan host backend and resource management
-- [`tests`](tests) — focused memory, shader, and resource-tracking regression tests
-
-The renderer targets Vulkan 1.3. Keep shader changes aligned with both the RDNA 2 ISA semantics and
-the Vulkan/SPIR-V validation rules.
-
-## Building
-
 ### System requirements
 
-- Windows 10 version 1803, a current Linux distribution, or macOS on Apple Silicon
+- Windows 10 (1809+), preferably 11
+- Atleast 32GB
 - A 64-bit x86 processor (on macOS, an Apple Silicon processor with Rosetta 2)
-- A Vulkan 1.3-capable GPU with current drivers (on macOS, Vulkan is provided by the bundled
-  MoltenVK)
+- A Vulkan 1.3-capable GPU with current drivers, preferably with more than 8gb vram
+- Mesh Shaders Capable GPU
+- SSD
 
 ### Build requirements (Windows)
 
