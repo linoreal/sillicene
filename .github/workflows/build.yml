@@ -95,15 +95,6 @@ jobs:
           "$vcpkgRoot\installed\x64-windows\tools\glslang" |
             Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Install Qt 6.10.3
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.10.3"
-          host: windows
-          target: desktop
-          arch: win64_msvc2022_64
-          cache: true
-
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -115,7 +106,6 @@ jobs:
           ninja --version
           clang-cl --version
           glslangValidator --version
-          echo Qt6_DIR=%Qt6_DIR%
 
       - name: Record environment
         shell: pwsh
@@ -143,14 +133,14 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang-cl ^
             -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
-            -DCMAKE_PREFIX_PATH="%Qt6_DIR%"
+            -DKYTY_BUILD_LAUNCHER=OFF
 
-      - name: Build launcher
+      - name: Build emulator
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force ci-logs | Out-Null
-          cmake --build _Build/windows --target launcher --parallel 2 2>&1 | Tee-Object ci-logs/launcher.log
+          cmake --build _Build/windows --target sillicene_emulator --parallel 2 2>&1 | Tee-Object ci-logs/emulator.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build tests
@@ -235,8 +225,8 @@ jobs:
         if: needs.windows.result == 'success'
         shell: bash
         run: |
-          # The updater validates these three executables before installing.
-          for required in sillicene_launcher.exe sillicene.exe kyty_updater.exe; do
+          # Launcher-free releases only require the emulator; the updater validates three executables in launcher builds.
+          for required in sillicene.exe; do
             unzip -Z1 "$RELEASE_NAME-Windows-x64.zip" | grep -qE "(^|/)$required$"
           done
           sha256sum "$RELEASE_NAME-Windows-x64.zip"
