@@ -1,5 +1,6 @@
 #include "common/archive.h"
 #include "common/common.h"
+#include "common/diagnostics.h"
 #include "common/file.h"
 #include "common/stringUtils.h"
 #include "common/threads.h"
@@ -26,6 +27,8 @@ static void PrintUsage() {
 	::printf("sillicene --game <dir|elf|zar> [options]\n\n");
 	::printf("  --no-discord                       Disable Discord presence.\n");
 	::printf("  --watermark <svg|text|off>          Select the bottom watermark (default: off).\n");
+	::printf("  --diagnostics                       Print the startup diagnostic report.\n");
+	::printf("  --diagnostics-file <path>           Write the startup diagnostic report as JSON.\n");
 #else
 	::printf("kyty_emulator --game <dir|elf|zar> [options]\n\n");
 #endif
@@ -279,6 +282,18 @@ static bool ParseArgs(int argc, char* argv[], RunOptions& options, bool& show_he
 			continue;
 		}
 #endif
+		if (arg == "--diagnostics") {
+			options.diagnostics = true;
+			continue;
+		}
+		if (arg == "--diagnostics-file") {
+			if (!NextArg(argc, argv, i, value)) {
+				::printf("missing value for --diagnostics-file\n");
+				return false;
+			}
+			options.diagnostics_file = Common::PathFromUtf8(Common::FixFilenameSlash(value));
+			continue;
+		}
 		if (arg == "--watermark") {
 			if (!NextArg(argc, argv, i, value)) {
 				::printf("missing value for --watermark\n");
@@ -525,7 +540,21 @@ static int Main(int argc, char* argv[]) {
 		return 0;
 	}
 
-	Run(options);
+	if (!options.diagnostics_file.empty()) {
+		Common::Diagnostics::SetJsonPath(options.diagnostics_file);
+	}
+
+	try {
+		Run(options);
+	} catch (const std::exception& error) {
+		Common::Diagnostics::RecordException("main", error.what());
+		Common::Diagnostics::WriteReport();
+		return 1;
+	} catch (...) {
+		Common::Diagnostics::RecordException("main", "unknown exception");
+		Common::Diagnostics::WriteReport();
+		return 1;
+	}
 
 	return 0;
 }

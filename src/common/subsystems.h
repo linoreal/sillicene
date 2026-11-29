@@ -2,7 +2,9 @@
 #define KYTY_COMMON_SUBSYSTEMS_H_
 
 #include "common/common.h"
+#include "common/diagnostics.h"
 
+#include <chrono>
 #include <cstdio>
 #include <vector>
 
@@ -17,7 +19,23 @@ public:
 
 	template <typename Lifecycle>
 	void Initialize() {
-		Lifecycle::initialize();
+		const auto start = std::chrono::steady_clock::now();
+		try {
+			Lifecycle::initialize();
+		} catch (...) {
+			const auto elapsed =
+			    std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+			        std::chrono::steady_clock::now() - start)
+			        .count();
+			Diagnostics::RecordStage(Lifecycle::name, Diagnostics::Status::Failed, elapsed,
+			                         "exception");
+			throw;
+		}
+		const auto elapsed =
+		    std::chrono::duration_cast<std::chrono::duration<double, std::milli>>(
+		        std::chrono::steady_clock::now() - start)
+		        .count();
+		Diagnostics::RecordStage(Lifecycle::name, Diagnostics::Status::Ok, elapsed);
 		m_active.push_back({ShutdownCallback<Lifecycle>(), EmergencyCallback<Lifecycle>()});
 		if (m_print) {
 			std::printf("Initialized: %s\n", Lifecycle::name);
