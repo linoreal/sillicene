@@ -83,7 +83,7 @@ sillicene-DDMMYYYY.BBBB
 The Windows package is published as `sillicene-DDMMYYYY.BBBB-Windows-x64.zip`. CI takes the build
 total from the GitHub Actions run number; local builds use the persistent counter in
 `_Build/<dir>/build_number.txt`. The tag, the launcher, the window title, and the overlay all show
-the same number.
+the same number. See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 Official builds check this fork's GitHub releases for updates. The repository is embedded at build
 time with `KYTY_BUILD_REPOSITORY` and can be overridden for testing with the
