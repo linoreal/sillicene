@@ -64,6 +64,9 @@ endif()
 
 set(KYTY_RELEASE_TAG "" CACHE STRING "Release tag embedded in official builds")
 set(KYTY_BUILD_REPOSITORY "" CACHE STRING "GitHub repository embedded in fork builds")
+# CI builds do not keep the local counter file, so they pass the workflow run
+# number here. Local builds leave this empty and increment build_number.txt.
+set(KYTY_BUILD_NUMBER "" CACHE STRING "Override the build counter (CI passes its run number)")
 set(KYTY_OFFICIAL_BUILD OFF)
 set(KYTY_FORK_BUILD OFF)
 if(KYTY_BUILD_ORIGIN STREQUAL "Official")
@@ -149,7 +152,11 @@ include_directories(
 	${KYTY_SOURCE_DIR}
 )
 
-set(KYTY_VERSION_DATE "26112026")
+# Version date is DDMMYYYY. CI passes the release date so the tag, the launcher
+# and the window title all report the same day and build number.
+if(NOT DEFINED KYTY_VERSION_DATE OR KYTY_VERSION_DATE STREQUAL "")
+	string(TIMESTAMP KYTY_VERSION_DATE "%d%m%Y" UTC)
+endif()
 set(KYTY_VERSION "${PROJECT_VERSION}+${KYTY_VERSION_DATE}")
 
 configure_file(
@@ -170,6 +177,7 @@ add_custom_target(KytyGitVersion
 		-D INPUT_FILE=${KYTY_SOURCE_DIR}/kytyBuildNumber.h.in
 		-D OUTPUT_FILE=${PROJECT_BINARY_DIR}/kytyBuildNumber.h
 		-D COUNTER_FILE=${PROJECT_BINARY_DIR}/build_number.txt
+		-D KYTY_BUILD_NUMBER_OVERRIDE=${KYTY_BUILD_NUMBER}
 		-P ${KYTY_SOURCE_DIR}/generate_build_number.cmake
 	BYPRODUCTS
 		${PROJECT_BINARY_DIR}/kytyGitVersion.h
@@ -995,6 +1003,9 @@ endif()
 add_executable(kyty_emulator "${KYTY_SOURCE_DIR}/main.cpp" ${kyty_emulator_src})
 if(WIN32)
 	set_target_properties(kyty_emulator PROPERTIES OUTPUT_NAME sillicene)
+	# The linker writes kyty_emulator.pdb explicitly (see /PDB below); keep the
+	# target property in sync so $<TARGET_PDB_FILE:kyty_emulator> resolves.
+	set_target_properties(kyty_emulator PROPERTIES PDB_NAME kyty_emulator)
 endif()
 configure_macos_guest_address_space(kyty_emulator)
 

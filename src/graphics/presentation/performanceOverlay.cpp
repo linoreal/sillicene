@@ -40,6 +40,13 @@ constexpr size_t FRAME_HISTORY     = 120;
 constexpr float  FRAME_GRAPH_MS    = 50.0f;
 constexpr float  FRAME_TIME_GOOD   = 17.5f;
 constexpr float  FRAME_TIME_MEDIUM = 34.0f;
+// GTA VI ships with a 30 FPS cap. Judge capped frames against 30 FPS so a
+// healthy cap reads green; once the frame rate rises above the cap the original
+// 60 FPS thresholds take over again.
+constexpr double FPS_CAP             = 30.0;
+constexpr double FPS_CAP_TOLERANCE   = 1.0;
+constexpr double FPS_CAPPED_GOOD     = 28.0;
+constexpr double FPS_CAPPED_MEDIUM   = 20.0;
 constexpr size_t COUNTER_COUNT     = static_cast<size_t>(Counter::Count);
 constexpr auto   HITCH_WINDOW      = std::chrono::seconds(10);
 // At least 50 ms per hitch means at most 200 can finish in a ten-second window.
@@ -230,10 +237,33 @@ void EnsureSampler() {
 }
 
 ImU32 FrameTimeColor(double ms) {
+	if (ms <= 0.0) {
+		return NEUTRAL;
+	}
+	const double fps = 1000.0 / ms;
+	if (fps <= FPS_CAP + FPS_CAP_TOLERANCE) {
+		// Capped run: 30 FPS is the target, not a 60 FPS shortfall.
+		if (fps >= FPS_CAPPED_GOOD) {
+			return GOOD;
+		}
+		return fps >= FPS_CAPPED_MEDIUM ? MEDIUM : BAD;
+	}
 	if (ms <= FRAME_TIME_GOOD) {
 		return GOOD;
 	}
 	return ms <= FRAME_TIME_MEDIUM ? MEDIUM : BAD;
+}
+
+// Frame-rate readout: green at the 30 FPS cap, the original orange as soon as
+// the cap is lifted (or the emulator runs above it).
+ImU32 FpsColor(double fps) {
+	if (fps <= 0.0) {
+		return BAD;
+	}
+	if (fps <= FPS_CAP + FPS_CAP_TOLERANCE) {
+		return FrameTimeColor(1000.0 / fps);
+	}
+	return SIL_FPS;
 }
 
 // Green below `warn`, yellow below `bad`, red above.
@@ -753,7 +783,7 @@ void DrawSilliceneHeader(const Snapshot& shown, const GraphicContext& graphics) 
 	ImGui::SameLine();
 	ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
 	                              ImGui::GetContentRegionMax().x - width));
-	ImGui::TextColored(Color(shown.fps > 0.0 ? SIL_FPS : BAD), "%s", fps.c_str());
+	ImGui::TextColored(Color(FpsColor(shown.fps)), "%s", fps.c_str());
 
 	static const Common::SystemInfo info = Common::GetSystemInfo();
 	if (!info.ProcessorName.empty()) {

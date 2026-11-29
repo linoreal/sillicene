@@ -8,14 +8,16 @@
 
 namespace UpdateRelease {
 
-inline const QString LATEST_URL =
-    QStringLiteral("https://api.github.com/repos/KytyPS5/KytyPS5/releases/latest");
-inline const QString TAG_URL =
-    QStringLiteral("https://api.github.com/repos/KytyPS5/KytyPS5/releases/tags/%1");
-inline const QString PAGE_URL =
-    QStringLiteral("https://github.com/KytyPS5/KytyPS5/releases/tag/%1");
-inline const QString DOWNLOAD_URL =
-    QStringLiteral("https://github.com/KytyPS5/KytyPS5/releases/download/%1/%2");
+// GitHub repository that hosts the update releases. Fork and official builds embed the
+// repository they were built from; source builds fall back to the upstream project. The
+// SILLICENE_UPDATE_REPOSITORY environment variable overrides it at runtime, which lets a
+// single installation track another repository without a rebuild.
+[[nodiscard]] QString Repository();
+
+[[nodiscard]] QUrl LatestUrl();
+[[nodiscard]] QUrl TagUrl(const QString& tag);
+[[nodiscard]] QUrl PageUrl(const QString& tag);
+[[nodiscard]] QUrl DownloadUrl(const QString& tag, const QString& asset);
 
 struct Info {
 	QString    tag;

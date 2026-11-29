@@ -94,11 +94,13 @@ Plan MakePlan(const fs::path& source, const fs::path& target, const fs::path& la
 	}
 	const auto binary_directory = launcher.parent_path();
 #ifdef _WIN32
-	const fs::path suffix = ".exe";
+	const fs::path suffix        = ".exe";
+	const fs::path emulator_name = "sillicene" + suffix.string();
 #else
 	const fs::path suffix;
+	const fs::path emulator_name = "kyty_emulator";
 #endif
-	for (const auto& required: {launcher, binary_directory / ("kyty_emulator" + suffix.string()),
+	for (const auto& required: {launcher, binary_directory / emulator_name,
 	                            binary_directory / ("kyty_updater" + suffix.string())}) {
 		if (Type(plan.source / required) != fs::file_type::regular) {
 			throw std::runtime_error("Release is missing an executable: " + required.string());

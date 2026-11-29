@@ -20,14 +20,29 @@ jobs:
     name: Prepare build metadata
     runs-on: ubuntu-latest
     outputs:
-      release_tag: ${{ steps.release_tag.outputs.value }}
+      version_date: ${{ steps.version.outputs.date }}
+      build_number: ${{ steps.version.outputs.build }}
+      release_tag: ${{ steps.version.outputs.tag }}
 
     steps:
-      - name: Generate release tag
-        id: release_tag
+      - name: Generate version and release tag
+        id: version
         shell: bash
         run: |
-          echo "value=sillicene-$(date -u +'%Y-%m-%d')-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          # Release format: sillicene-<DDMMYYYY>.<buildtotal>, matching the
+          # launcher string 0.2.0+<DDMMYYYY>.<buildtotal>.
+          version_date="$(date -u +'%d%m%Y')"
+          build_number="$(printf '%04d' "${GITHUB_RUN_NUMBER}")"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            release_tag="sillicene-${version_date}.${build_number}"
+          else
+            release_tag=""
+          fi
+          {
+            echo "date=${version_date}"
+            echo "build=${build_number}"
+            echo "tag=${release_tag}"
+          } >> "$GITHUB_OUTPUT"
 
   windows:
     name: Build sillicene (Windows)
@@ -109,6 +124,8 @@ jobs:
             -DKYTY_BUILD_ORIGIN=%KYTY_BUILD_ORIGIN% ^
             -DKYTY_BUILD_REPOSITORY=%KYTY_BUILD_REPOSITORY% ^
             -DKYTY_RELEASE_TAG=${{ needs.metadata.outputs.release_tag }} ^
+            -DKYTY_VERSION_DATE=${{ needs.metadata.outputs.version_date }} ^
+            -DKYTY_BUILD_NUMBER=${{ needs.metadata.outputs.build_number }} ^
             -DCMAKE_C_COMPILER=clang-cl ^
             -DCMAKE_CXX_COMPILER=clang-cl ^
             -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
@@ -149,7 +166,7 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'push' &&
-      github.repository == 'sillicene/sillicene' &&
+      github.repository == 'linoreal/sillicene' &&
       (needs.windows.result == 'success')
     needs: [metadata, windows]
     runs-on: ubuntu-latest
@@ -176,6 +193,16 @@ jobs:
             cd "$windows_dir"
             zip -r "$GITHUB_WORKSPACE/$RELEASE_NAME-Windows-x64.zip" .
           )
+
+      - name: Verify Windows package
+        if: needs.windows.result == 'success'
+        shell: bash
+        run: |
+          # The updater validates these three executables before installing.
+          for required in sillicene_launcher.exe sillicene.exe kyty_updater.exe; do
+            unzip -Z1 "$RELEASE_NAME-Windows-x64.zip" | grep -qE "(^|/)$required$"
+          done
+          sha256sum "$RELEASE_NAME-Windows-x64.zip"
 
       - name: Create release
         shell: bash

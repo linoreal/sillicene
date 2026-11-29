@@ -65,8 +65,12 @@ UpdateChecker::~UpdateChecker() {
 }
 
 bool UpdateChecker::IsSupported() {
-#if defined(KYTY_OFFICIAL_BUILD) && defined(NDEBUG)
-	return !QString::fromLatin1(KYTY_GIT_HASH).endsWith(QStringLiteral("-dirty")) &&
+#if defined(NDEBUG)
+	// Official and fork builds embed the release tag and repository they came from, so they can
+	// order themselves against the releases they publish. Builds without a tag (source builds)
+	// and dirty checkouts are updated manually.
+	return KYTY_RELEASE_TAG[0] != '\0' &&
+	       !QString::fromLatin1(KYTY_GIT_HASH).endsWith(QStringLiteral("-dirty")) &&
 	       !UpdateRelease::PlatformSuffix().isEmpty();
 #else
 	return false;
@@ -133,6 +137,10 @@ void UpdateChecker::FetchRelease(const QUrl& url, std::function<void(UpdateRelea
 		UpdateRelease::Info info;
 		if (reply->bytesAvailable() > MAX_METADATA_SIZE) {
 			info.error = tr("The update response is too large.");
+		} else if (reply->error() == QNetworkReply::ContentNotFoundError) {
+			// A private repository, a renamed one, or one without releases all
+			// answer 404 to the unauthenticated updater.
+			info.error = tr("No public releases were found for this build's update repository.");
 		} else if (reply->error() != QNetworkReply::NoError) {
 			info.error = reply->errorString();
 		} else {
@@ -150,7 +158,7 @@ void UpdateChecker::Check(bool manual) {
 	}
 	m_busy = true;
 	emit CheckingChanged(true);
-	FetchRelease(QUrl(UpdateRelease::LATEST_URL), [this, manual](UpdateRelease::Info latest) {
+	FetchRelease(UpdateRelease::LatestUrl(), [this, manual](UpdateRelease::Info latest) {
 		m_release = std::move(latest);
 		if (!m_release.published_at.isValid()) {
 			Finish(m_release.error, manual);
@@ -158,8 +166,7 @@ void UpdateChecker::Check(bool manual) {
 			CheckCurrent(m_release, manual);
 		} else {
 			// Date/hash tags cannot order releases published on the same day.
-			const auto tag = QUrl::toPercentEncoding(QString::fromLatin1(KYTY_RELEASE_TAG));
-			FetchRelease(QUrl(UpdateRelease::TAG_URL.arg(QString::fromLatin1(tag))),
+			FetchRelease(UpdateRelease::TagUrl(QString::fromLatin1(KYTY_RELEASE_TAG)),
 			             [this, manual](const UpdateRelease::Info& current) {
 				             CheckCurrent(current, manual);
 			             });

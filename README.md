@@ -1,337 +1,228 @@
 # sillicene
-kytyps5 fork aimed to improve compatibility for Grand Theft Auto VI.
----
+
+A fork of [KytyPS5](https://github.com/KytyPS5/KytyPS5) focused on running
+**Grand Theft Auto VI** (`PPSA38500`) on Windows.
+
+[![Build](https://github.com/linoreal/sillicene/actions/workflows/build.yml/badge.svg)](https://github.com/linoreal/sillicene/actions/workflows/build.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4.svg)](#requirements)
+[![Status](https://img.shields.io/badge/status-boots%20to%20menu-orange.svg)](#status)
+[![License](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+
 KytyPS5 is a free and open-source PlayStation 5 translation layer written in C++ for Windows
 and Linux, with experimental macOS support. It is based on a heavily modified version of
-[Kyty](https://github.com/InoriRus/Kyty). The project is in active development, and behavior
-can change significantly between builds.
+[Kyty](https://github.com/InoriRus/Kyty). sillicene keeps that lineage and adds a native
+performance overlay plus a self-updater aimed at this fork's releases.
 
 > [!IMPORTANT]
-> KytyPS5, sillicene is not affiliated with Sony Interactive Entertainment or PlayStation, Take-Two Interactive or Rockstar Games.
-> The project does not distribute games or copyrighted system software. Use only game files that you have obtained
-> legally.
+> sillicene and KytyPS5 are not affiliated with Sony Interactive Entertainment, PlayStation,
+> Take-Two Interactive, or Rockstar Games. This project does not distribute games or copyrighted
+> system software. Use only game files that you have obtained legally.
 
-## Current Status
+## Status
 
-Currently not getting past the loading screen, not sure if its a hardware issue.
-Development is currently focused on expanding game compatibility and improving boot reliability.
-External low-level emulation modules are neither required nor planned.
+The emulator reaches the GTA VI title screen and the in-game menu. It does not yet get past the
+loading screen into the open world on the reference machine.
 
-Windows is the primary target platforms and receive the most testing.
+Measured on the reference machine (Ryzen 5 5500, RTX 3050 6 GB, 16 GB RAM, ReBAR enabled, game on
+an HDD):
 
-Community game test results are available in the
-[KytyPS5 Compatibility List](https://kytyps5.github.io/compatibility).
+- Title/menu renders at ~30 FPS with ~5,300 GPU flip events in 180 seconds and no guest exceptions.
+- Shader pipeline cache builds incrementally; the first minutes compile shaders on demand.
+- VRAM use sits around 1.3 GB of the 5.1 GB available to the emulator at the menu.
 
-## Bugs and Issues
+### Known limitations
 
-Currently not getting past the loading screen, not sure if its a hardware issue as im testing this on a Ryzen 5 5500 & RTX 3050 6g
-with the game installed on a hdd.
+- Physics only advances when a frame is delivered in time; below roughly 15 FPS the simulation
+  stalls and the loading sequence does not progress.
+- Resizable BAR is effectively required. Without it the 256 MB chunk mapping path is much slower.
+- Pre-rendered scenes are not MP4 video; they are decoded through the guest's own paths and are
+  not fully implemented yet.
+- Cloud layer LOD is incorrect, and ray tracing is used for part of the lighting, which is still
+  approximated.
+- Water physics runs on a separate path from the main simulation.
+- The boat mission stalls, and mission 5 is especially demanding.
 
-## Contributing
+### What this fork changes
 
-Testing games and submitting detailed bug reports are useful ways to contribute. Search existing
-issues first, then use the **Game Emulation Status Report** template and attach the complete log file.
+Compared with upstream KytyPS5, sillicene adds:
 
-**Pull requests for general fixes, architectural changes, or refactoring that do not address a concrete bug or launch problem in a specific game will be automatically closed.**
+- A native ImGui performance overlay in the present path: usage and frame timing on the left,
+  shader/pipeline telemetry on the right, and logs only in the detailed view.
+- A sillicene splash screen (`--splash2` restores the game's own splash images).
+- Persistent pipeline-cache warm-up, idle-pipeline eviction under memory pressure, and bounded
+  descriptor-table materialization to reduce shader-compilation stalls at startup.
+- PRT (page-table) memory mapping and diagnostics for guest faults and unresolved imports.
+- Host telemetry (CPU/GPU/RAM sampling) and Discord presence.
+- A rebranded launcher (`sillicene_launcher.exe`), emulator (`sillicene.exe`), icon, and a
+  self-updater that follows this fork's GitHub releases.
+- The `0.2.0+DDMMYYYY.BBBB` version scheme and matching release tags.
 
-**Large, unfocused commits or pull requests that bundle unrelated changes without a clear purpose or game-related benefit will also be automatically closed.**
+Everything else, including the shader recompiler, Vulkan backend, kernel, and library
+implementations, comes from KytyPS5.
 
-Keep each PR focused. Name the affected game, describe the exact problem, and provide evidence showing what the change fixes.
+Windows is the primary target and receives the most testing. Linux and macOS build paths are
+inherited from upstream KytyPS5 and are not regularly tested here.
 
-Windows is the primary target platforms, so changes to shared code should not
-introduce regressions on either platform. Changes confined to a platform's own code paths
-only need to build on that platform. Because KytyPS5 is still evolving quickly, consider
-opening an issue before starting a large change.
+## Versioning and releases
 
-### System requirements
+Every build reports a single version string:
 
-- Windows 10 (1809+), preferably 11
-- Atleast 32GB
-- A 64-bit x86 processor (on macOS, an Apple Silicon processor with Rosetta 2)
-- A Vulkan 1.3-capable GPU with current drivers, preferably with more than 8gb vram
-- Mesh Shaders Capable GPU
-- SSD
+```
+0.2.0+DDMMYYYY.BBBB
+```
 
-### Build requirements (Windows)
+- `DDMMYYYY` is the UTC build date.
+- `BBBB` is the build total, zero-padded to four digits.
+
+Release tags use the same day and build total:
+
+```
+sillicene-DDMMYYYY.BBBB
+```
+
+The Windows package is published as `sillicene-DDMMYYYY.BBBB-Windows-x64.zip`. CI takes the build
+total from the GitHub Actions run number; local builds use the persistent counter in
+`_Build/<dir>/build_number.txt`. The tag, the launcher, the window title, and the overlay all show
+the same number.
+
+Official builds check this fork's GitHub releases for updates. The repository is embedded at build
+time with `KYTY_BUILD_REPOSITORY` and can be overridden for testing with the
+`SILLICENE_UPDATE_REPOSITORY=owner/repo` environment variable.
+
+## Requirements
+
+Tested configuration:
+
+- Windows 10 1809+ or Windows 11
+- Ryzen 5 5500 (6 cores / 12 threads) or better
+- 16 GB RAM (32 GB recommended for the open world)
+- NVIDIA RTX 3050 6 GB or better, Vulkan 1.3 drivers
+- Resizable BAR enabled in the BIOS
+- SSD strongly recommended; the game was also tested on an HDD
+
+General requirements:
+
+- A 64-bit x86-64 processor
+- A Vulkan 1.3-capable GPU with current drivers
+- Mesh shader support
+
+## Download and updates
+
+Download the latest `sillicene-*-Windows-x64.zip` from
+[Releases](https://github.com/linoreal/sillicene/releases), extract it to a writable folder, and run
+`sillicene_launcher.exe`.
+
+The launcher checks for updates on startup. It downloads the package for your platform, verifies
+its SHA-256 checksum, and restarts after installation. Close any running game first. Settings,
+saves, patches, and other files outside the release package are preserved, and failed replacements
+restore the previous files. Source builds without a release tag update manually; fork builds follow
+the releases of the repository they were built from.
+
+## Building (Windows)
+
+Requirements:
 
 - Git
 - CMake 3.22.1 or newer
 - Ninja
-- Visual Studio 2022 or Build Tools 2022 with the **Desktop development with C++** workload and
-  **C++ Clang tools for Windows** component
-- Qt 6 for MSVC 2022 64-bit, including Concurrent, Network, and Widgets
-- [glslang](https://github.com/KhronosGroup/glslang/releases) (`glslang` or `glslangValidator`) on `PATH`
-- Python 3 on `PATH`; the bundled SPIRV-Tools runs it at configure time
+- Visual Studio 2022 (or Build Tools 2022) with **Desktop development with C++** and
+  **C++ Clang tools for Windows**
+- Qt 6 for MSVC 2022 64-bit with Concurrent, Network, and Widgets (6.8 or newer; CI uses 6.10.3)
+- [glslang](https://github.com/KhronosGroup/glslang/releases) (`glslang` or `glslangValidator`) on
+  `PATH`
+- Python 3 on `PATH`
 
-The Microsoft C++ compiler (`cl.exe`) is not supported; use `clang-cl`.
+The Microsoft compiler (`cl.exe`) is not supported; use `clang-cl`.
 
-Open an **x64 Native Tools Command Prompt for Visual Studio 2022** (or the equivalent Developer
-PowerShell), change to the repository root, and initialize the dependencies:
+From an **x64 Native Tools Command Prompt for Visual Studio 2022**, in the repository root:
 
 ```powershell
 git submodule update --init --recursive
-```
 
-Configure the project. Replace the Qt path with the version installed on your system:
+cmake -S . -B _Build/windows -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
+  -DCMAKE_PREFIX_PATH="C:/Qt/6.x.x/msvc2022_64"
 
-```powershell
-cmake -S . -B _Build/windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_PREFIX_PATH="C:/Qt/6.x.x/msvc2022_64"
-```
-
-Build the launcher and stage a runnable installation:
-
-```powershell
 cmake --build _Build/windows --target launcher
 cmake --install _Build/windows --prefix _Build/windows/install
 ```
 
-The finished application and its runtime dependencies will be placed in
-`_Build/windows/install`.
+The install step stages `sillicene_launcher.exe`, `sillicene.exe`, `kyty_updater.exe`, the Qt
+runtime, and the emulator assets in `_Build/windows/install`.
 
-### Building on Linux
+To build only the emulator without Qt:
 
-Install the toolchain and the libraries the bundled SDL3 needs. Without the audio, Wayland, and
-udev development packages, SDL3 quietly configures itself without those backends, and the resulting
-build has no working audio or gamepad hotplug support:
-
-```bash
-sudo apt-get install --no-install-recommends \
-  clang lld ninja-build cmake git glslang-tools python3 pkg-config \
-  libgl1-mesa-dev libx11-dev libxcursor-dev libxext-dev libxfixes-dev \
-  libxi-dev libxrandr-dev libxss-dev libxtst-dev libxkbcommon-dev \
-  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libwayland-dev wayland-protocols
-```
-
-Qt 6 (Concurrent, Network, and Widgets) is required for the launcher. Use your distribution's
-packages (`qt6-base-dev`) or an official Qt installation.
-
-```bash
-git submodule update --init --recursive
-
-cmake -S . -B _Build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_PREFIX_PATH="$Qt6_DIR"
-
-cmake --build _Build/linux --target launcher --parallel
-cmake --install _Build/linux --prefix _Build/linux/install
-```
-
-The install step copies the Qt libraries and plugins next to the binaries, so
-`_Build/linux/install` runs without a matching system Qt installation. FFmpeg is linked statically
-from the pinned [KytyPS5 FFmpeg core](https://github.com/KytyPS5/ext-ffmpeg-core)
-release, including VP9 and WebM support. System FFmpeg packages are not required.
-
-To build `kyty_emulator` and the `kyty_tests` target without Qt, use a separate build directory:
-
-```bash
-git submodule update --init --recursive
-
-cmake -S . -B _Build/linux-no-qt -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+```powershell
+cmake -S . -B _Build/windows-no-qt -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
   -DKYTY_BUILD_LAUNCHER=OFF
 
-cmake --build _Build/linux-no-qt --target kyty_emulator kyty_tests --parallel
+cmake --build _Build/windows-no-qt --target kyty_emulator
 ```
 
-As on Windows, the MSVC compiler is not used; Clang is required. `cl.exe` is rejected at configure
-time.
+Linux and macOS instructions from upstream still apply; see the
+[KytyPS5 README](https://github.com/KytyPS5/KytyPS5#building).
 
-The CMake source root is the repository root.
+## Running
 
-### Building on NixOS
-
-A development shell provides Clang, CMake, Ninja, Qt 6, the Vulkan headers, and the SDL3 backend
-libraries. Enter it and configure exactly as on other Linux distributions; the shell exports
-`CMAKE_PREFIX_PATH` and `QT_PLUGIN_PATH`, so the `-DCMAKE_PREFIX_PATH="$Qt6_DIR"` argument is not
-needed:
-
-```bash
-nix-shell # or: nix develop
-git submodule update --init --recursive
-
-cmake -S . -B _Build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-
-cmake --build _Build/linux --target launcher --parallel
-cmake --install _Build/linux --prefix _Build/linux/install
+```powershell
+.\_Build\windows\install\sillicene_launcher.exe
 ```
 
-The configure step downloads the FFmpeg prebuilts and the `xbyak`, `zydis`, `zstd`, and ZArchive
-sources, so it needs network access; a fully sandboxed `nix build` would require vendoring those
-inputs. A Vulkan 1.3 driver must be available at runtime (on NixOS,
-`hardware.graphics.enable = true`).
+On first launch, add one or more game folders in the global settings. The launcher searches those
+folders recursively for directories containing `eboot.bin`, and for ZArchive (`.zar`) dumps whose
+archive root contains `eboot.bin`.
 
-### Building on Fedora and Fedora Atomic (Bazzite, Bluefin, Silverblue)
+The emulator can also be started directly:
 
-On regular Fedora, install dependencies on the host. On Fedora Atomic variants such as Bazzite,
-Bluefin and Silverblue, use [Distrobox](https://distrobox.it/) and run the install and build steps
-inside the container. Keep the checkout in your home directory so it is shared with the container.
-Add `--nvidia` to the create command for hosts using the proprietary NVIDIA driver:
-
-```bash
-distrobox create --name kyty-build --image registry.fedoraproject.org/fedora:latest
-distrobox enter kyty-build
+```powershell
+.\_Build\windows\install\sillicene.exe --game "D:\Games\ExampleGame"
+.\_Build\windows\install\sillicene.exe --game "D:\Games\ExampleGame.zar"
 ```
 
-Install the toolchain, Qt 6 and SDL3 dependencies:
+Run `sillicene.exe --help` to see the graphics, logging, validation, profiling, and debugging
+options.
 
-```bash
-sudo dnf install -y \
-  clang lld ninja-build cmake git glslang python3 pkgconf-pkg-config \
-  mesa-libGL-devel libX11-devel libXcursor-devel libXext-devel libXfixes-devel \
-  libXi-devel libXrandr-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel \
-  alsa-lib-devel pulseaudio-libs-devel systemd-devel dbus-devel \
-  wayland-devel wayland-protocols-devel qt6-qtbase-devel
+### Performance overlay
+
+The overlay is enabled by default.
+
+- `F2` toggles the overlay.
+- `Shift+F2` toggles the detailed log panel.
+- `--no-perf-overlay` starts with the overlay hidden.
+- `--perf-overlay` forces it on.
+
+The left panel shows frame timing, CPU/GPU use, memory, and build information. The right panel shows
+per-stage shader counts (VS, PS, CS, GS, LS, HS, TES) and pipeline activity.
+
+### Logging
+
+The detailed log is only written when a log file is requested:
+
+```powershell
+.\sillicene.exe --game "D:\Games\ExampleGame" --printf-direction File --printf-output-file "D:\logs\gta6.log"
 ```
 
-From the repository root, follow the launcher configure, build and install steps in
-[Building on Linux](#building-on-linux), omitting `-DCMAKE_PREFIX_PATH="$Qt6_DIR"`; CMake finds
-Fedora's packaged Qt 6 automatically.
+## Tests
 
-Run `./_Build/linux/install/kyty_launcher` on regular Fedora or inside the container. To launch a
-container build from the host, leave the container with `exit`, then run from the repository root:
-
-```bash
-distrobox enter kyty-build -- ./_Build/linux/install/kyty_launcher
-```
-
-Qt libraries and plugins are bundled. You can also launch directly on a Fedora Atomic host
-if its other system libraries are compatible with the container build.
-
-### Building on macOS
-
-macOS builds target x86-64 and run under Rosetta 2 on Apple Silicon, so the PS5's x86-64 game
-code executes through the same translation layer as the emulator itself. Prebuilt archives are
-attached to releases; the steps below are for building from source.
-
-Requirements:
-
-- An Apple Silicon Mac with Rosetta 2 installed (`softwareupdate --install-rosetta`)
-- Xcode (or the Command Line Tools)
-- Homebrew packages: `brew install cmake ninja glslang python`
-- Qt 6 (Concurrent, Network, and Widgets) with x86-64 support. The official Qt installation is
-  universal and works; Homebrew's Qt is arm64-only and will not link
-
-```bash
-git submodule update --init --recursive
-
-cmake -S . -B _Build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_PREFIX_PATH="$Qt6_DIR"
-
-cmake --build _Build/macos --target launcher --parallel
-cmake --install _Build/macos --prefix _Build/macos/install
-```
-
-The build re-signs `kyty_emulator` with the JIT entitlements it needs to execute translated
-guest code; no manual signing step is required. When the launcher is built, the installation
-also produces `_Build/macos/install/KytyPS5.app` — double-click to launch the GUI.
-A flat `kyty_emulator` is kept for CLI usage.
-
-Vulkan comes from MoltenVK. Download `MoltenVK-macos.tar` from the
-[MoltenVK releases](https://github.com/KhronosGroup/MoltenVK/releases), then copy
-`MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib` next to the flat `kyty_emulator`
-(and, for the bundle, into `KytyPS5.app/Contents/Frameworks/`) and sign it with an ad hoc signature:
-
-```bash
-codesign --force --sign - _Build/macos/install/libMoltenVK.dylib
-# For the bundle (if present):
-codesign --force --sign - _Build/macos/install/KytyPS5.app/Contents/Frameworks/libMoltenVK.dylib
-codesign --force --sign - _Build/macos/install/KytyPS5.app
-```
-
-Release archives already include a signed `libMoltenVK.dylib` (both flat and inside the bundle).
-
-### Regression tests
-
-Build every regression executable and run the registered tests with:
+Build and run the regression suite:
 
 ```powershell
 cmake --build _Build/windows --target kyty_tests
 ctest --test-dir _Build/windows --output-on-failure
 ```
 
-Use `_Build/linux` instead of `_Build/windows` for a Linux build.
+## Contributing
 
-### Visual Studio Code
+Testing games and submitting detailed bug reports are useful ways to contribute. Search existing
+issues first, then use the **Game Emulation Status Report** template and attach the complete log
+file.
 
-A ready-made Visual Studio Code setup is included in [`.vscode`](.vscode). It configures CMake
-Tools to build the project with Ninja and `clang-cl` and provides launch profiles for both
-`kyty_launcher.exe` and `kyty_emulator.exe`. It is Windows-only: VS Code settings cannot select a
-compiler per platform, so on Linux configure from the command line as shown above.
+Keep pull requests focused. Name the affected game, describe the exact problem, and provide evidence
+showing what the change fixes. Large, unfocused changes that bundle unrelated work may be closed
+without review.
 
-Before using it:
-
-1. Install the **CMake Tools** and **C/C++** extensions in Visual Studio Code.
-2. Update `CMAKE_PREFIX_PATH` in [`.vscode/settings.json`](.vscode/settings.json) to point to your
-   Qt 6 MSVC installation.
-3. Update the `--game` path in [`.vscode/launch.json`](.vscode/launch.json) for the
-   **Debug kyty_emulator** profile.
-4. Open the repository in an x64 Visual Studio developer environment, configure the CMake project,
-   and select a launch profile from **Run and Debug**.
-
-## Running
-
-Update your graphics driver before reporting rendering problems.
-
-To use the graphical launcher:
-
-```powershell
-.\_Build\windows\install\kyty_launcher.exe
-```
-
-```bash
-./_Build/linux/install/kyty_launcher
-```
-
-```bash
-open _Build/macos/install/KytyPS5.app  # or double-click in Finder
-```
-
-On first launch, add one or more game folders in the global settings. The launcher searches those
-folders recursively for game directories containing `eboot.bin` and ZArchive (`.zar`) game dumps
-whose archive root contains `eboot.bin`. Select a detected game and run it from the game list.
-ZArchive dumps are mounted read-only and streamed directly; they do not need to be extracted first.
-
-Official release builds include a built-in updater. Leave **Check for updates on startup** enabled,
-or click **Check for updates**, then choose **Install Update**. The launcher downloads the package
-for your platform from GitHub, checks its SHA-256 checksum, and restarts after installation. Close
-any running games first. Settings, saves, patches, and other files outside the release package are
-preserved; replacement failures restore the previous files. The installation folder must be writable.
-If a package cannot be installed automatically, the updater offers the GitHub release page.
-Source builds and builds from forks do not replace themselves with official releases.
-
-The emulator can also be started directly with a legally obtained game directory, ELF file, or
-ZArchive dump:
-
-```powershell
-.\_Build\windows\install\kyty_emulator.exe --game "D:\Games\ExampleGame"
-.\_Build\windows\install\kyty_emulator.exe --game "D:\Games\ExampleGame.zar"
-```
-
-```bash
-./_Build/linux/install/kyty_emulator --game "/games/ExampleGame"
-./_Build/linux/install/kyty_emulator --game "/games/ExampleGame.zar"
-```
-
-On macOS, the adjacent flat or app-bundled `libMoltenVK.dylib` is found automatically; no
-environment variable is required:
-
-```bash
-./_Build/macos/install/kyty_emulator --game "/games/ExampleGame"
-```
-
-To override the Vulkan loader, set `SDL_VULKAN_LIBRARY`:
-
-```bash
-SDL_VULKAN_LIBRARY=/path/to/libMoltenVK.dylib ./kyty_emulator --game "/games/ExampleGame"
-```
-
-Run `kyty_emulator --help` to see the available graphics, logging, validation, profiling, and
-debugging options.
-
-### AI Use
+### AI use
 
 AI tools may be used for research, reverse engineering, and development assistance. Contributors
 must fully understand, review, and test all code they submit and remain responsible for its
@@ -344,18 +235,18 @@ untested generated changes may be closed without review.
 
 ## License
 
-KytyPS5 is licensed under the [GNU General Public License version 2](LICENSE)
-(`GPL-2.0-only`).
+sillicene is licensed under the [GNU General Public License version 2](LICENSE) (`GPL-2.0-only`),
+matching KytyPS5.
 
 This project is based on the original [Kyty](https://github.com/InoriRus/Kyty), which was released
 under the MIT License. Kyty's original copyright and license notice are preserved in
 [`LICENSES/Kyty-MIT.txt`](LICENSES/Kyty-MIT.txt). Third-party components remain subject to the
 licenses included with those components.
 
-## Special Thanks
+## Special thanks
 
-- [InoriRus/Kyty](https://github.com/InoriRus/Kyty) — KytyPS5 is based on a heavily modified version
-  of the original Kyty project.
-- [shadps4-emu/shadPS4](https://github.com/shadps4-emu/shadPS4) — reference for understanding PS4
-  memory behavior, GPU resource aliasing, cache coherency,
-  and the AVPlayer implementation.
+- [KytyPS5/KytyPS5](https://github.com/KytyPS5/KytyPS5) — the PS5 translation layer this fork is
+  built on.
+- [InoriRus/Kyty](https://github.com/InoriRus/Kyty) — the original Kyty project.
+- [shadps4-emu/shadPS4](https://github.com/shadps4-emu/shadPS4) — reference for PS4 memory
+  behavior, GPU resource aliasing, cache coherency, and the AVPlayer implementation.
