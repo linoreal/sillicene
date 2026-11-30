@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   SCCACHE_GHA_ENABLED: "true"
@@ -48,6 +48,7 @@ jobs:
     name: Build sillicene (Windows)
     needs: metadata
     runs-on: windows-2025
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -77,7 +78,7 @@ jobs:
 
       - name: Cache glslang
         id: glslang_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ steps.vcpkg.outputs.root }}\installed\x64-windows
           key: glslang-${{ runner.os }}-${{ runner.arch }}-${{ steps.vcpkg.outputs.port_hash }}-tools-opt
@@ -88,9 +89,17 @@ jobs:
           $vcpkgRoot = "${{ steps.vcpkg.outputs.root }}"
           if ("${{ steps.glslang_cache.outputs.cache-hit }}" -ne "true") {
             vcpkg install glslang[tools,opt]:x64-windows
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           "$vcpkgRoot\installed\x64-windows\tools\glslang" |
             Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Save glslang cache
+        if: steps.glslang_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.vcpkg.outputs.root }}\installed\x64-windows
+          key: ${{ steps.glslang_cache.outputs.cache-primary-key }}
 
       - name: Install Qt 6.10.3
         uses: jurplel/install-qt-action@v4
@@ -120,7 +129,7 @@ jobs:
           cmake -S . -B _Build/windows ^
             -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
-            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON ^
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF ^
             -DKYTY_BUILD_ORIGIN=%KYTY_BUILD_ORIGIN% ^
             -DKYTY_BUILD_REPOSITORY=%KYTY_BUILD_REPOSITORY% ^
             -DKYTY_RELEASE_TAG=${{ needs.metadata.outputs.release_tag }} ^
@@ -132,22 +141,28 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
             -DCMAKE_PREFIX_PATH="%Qt6_DIR%"
 
-      - name: Build
+      - name: Compile shader test source
+        shell: pwsh
+        run: |
+          $targets = @(ninja -C _Build/windows -t targets all | ForEach-Object { if ($_ -match '^(CMakeFiles[\\/]shader_recompiler_compute_tests.dir[\\/]tests[\\/]ShaderRecompilerComputeTests.cpp.obj):') { $Matches[1] } })
+          if ($LASTEXITCODE -ne 0 -or $targets.Count -ne 1) { throw 'Shader test object target not found' }
+          cmake --build _Build/windows --target $targets[0] --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build CPU tests
         shell: cmd
         run: |
-          cmake --build _Build/windows --target launcher ^
-            audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests ^
-            shader_recompiler_compute_tests ^
-            resource_tracking_tests scalar_provenance_tests ^
-            resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests ^
-            memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests ^
-            event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests ^
-            audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel
+          cmake --build _Build/windows --target audio_out2_port_tests ngs2_sampler_tests pad_haptics_tests controller_settings_tests host_input_tests ime_dialog_tests lru_cache_tests virtual_memory_allocation_tests resource_tracking_tests scalar_provenance_tests resource_materialization_tests shader_vertex_metadata_tests archive_file_tests avplayer_file_tests memory_tracker_tests page_manager_tests image_page_table_tests bit_array_tests build_flags_tests event_queue_lifetime_tests sync_on_address_tests save_data_memory_tests trophy_system_tests audio_out_timing_tests ajm_resample_tests png_enc_tests jpeg_dec_tests jpeg_enc_tests occlusion_queries_tests ces_tests save_data_dialog_tests psml_tests --parallel 4
 
       - name: Test
         shell: cmd
         run: |
-          ctest --test-dir _Build/windows --output-on-failure -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$"
+          ctest --test-dir _Build/windows --output-on-failure --no-tests=error --timeout 180 -R "^(audio_out2_port|ngs2_sampler|pad_haptics|controller_settings|host_input|ime_dialog|lru_cache|resource_tracking|scalar_provenance|resource_materialization|shader_vertex_metadata|archive_file|avplayer_file|virtual_memory_allocation|memory_tracker|page_manager|image_page_table|bit_array|build_flags|event_queue_lifetime|sync_on_address|save_data_memory|trophy_system|audio_out_timing|ajm_resample|png_enc|jpeg_dec|jpeg_enc|occlusion_queries|ces|save_data_dialog|psml)$"
+
+      - name: Build launcher and shader tests
+        shell: cmd
+        run: |
+          cmake --build _Build/windows --target launcher shader_recompiler_compute_tests --parallel 4
 
       - name: Install
         shell: cmd
@@ -160,6 +175,12 @@ jobs:
           name: sillicene-Windows-x64
           path: _Build/windows/install/**
           if-no-files-found: error
+
+      - name: Compiler cache statistics
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) { sccache --show-stats }
 
   release:
     name: Release sillicene
