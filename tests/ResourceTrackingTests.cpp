@@ -980,7 +980,7 @@ void TestNestedPointerImageTable() {
     }
     const auto unbounded_key = key;
     if (variant != 1u)
-      key = fixture->Emit(ValueOpcode::ShiftRightLogical32, {key, Value(variant == 4u ? 15u : 16u)});
+      key = fixture->Emit(ValueOpcode::ShiftRightLogical32, {key, Value(variant == 4u ? 13u : 16u)});
     if (variant == 5u || variant == 6u)
       key = fixture->Emit(ValueOpcode::SelectU32,
           {active, key, variant == 5u ? unbounded_key : Value(0u)});
@@ -1160,7 +1160,7 @@ void TestNestedPointerImageTable() {
   auto capped = make(4u);
   capped->PlanAndTrack();
   const auto capped_plan = ExtractResourcePlan(capped->program);
-  user_data[2] = 65537u;
+  user_data[2] = 262145u;
   const auto before_cap = memory.reads;
   Check(!MaterializeResources(capped_plan, runtime, snapshot, specialization) &&
             memory.reads == before_cap,
