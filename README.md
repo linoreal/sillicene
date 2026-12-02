@@ -55,7 +55,7 @@ Compared with upstream KytyPS5, sillicene adds:
 - Host telemetry (CPU/GPU/RAM sampling) and Discord presence.
 - A rebranded launcher (`sillicene_launcher.exe`), emulator (`sillicene.exe`), icon, and a
   self-updater that follows this fork's GitHub releases.
-- The `0.2.0+DDMMYYYY.BBBB` version scheme and matching release tags.
+- The `0.2.1+DDMMYYYY.BBBB` version scheme and matching release tags.
 
 Everything else, including the shader recompiler, Vulkan backend, kernel, and library
 implementations, comes from KytyPS5.
@@ -68,7 +68,7 @@ inherited from upstream KytyPS5 and are not regularly tested here.
 Every build reports a single version string:
 
 ```
-0.2.0+DDMMYYYY.BBBB
+0.2.1+DDMMYYYY.BBBB
 ```
 
 - `DDMMYYYY` is the UTC build date.

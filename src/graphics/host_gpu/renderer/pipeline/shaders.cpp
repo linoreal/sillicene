@@ -1,5 +1,6 @@
 #include "common/assert.h"
 #include "common/common.h"
+#include "common/logging/log.h"
 #include "common/profiler.h"
 #include "gpu_blit_shaders/gpu_mesh_indirect_spv.h"
 #include "graphics/guest_gpu/gpu_defs.h"
@@ -18,7 +19,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <fmt/format.h>
 #include <span>
 #include <vector>
 
@@ -232,13 +235,32 @@ void CreatePipelineInternal(GraphicContext& graphics, PipelineCache::Pipeline& p
 		tess_eval_shader_module    = CompileSPV(shaders.evaluation, graphics.device);
 	}
 
+	vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo required_subgroup_size[4] {};
 	vk::PipelineShaderStageCreateInfo shader_stages[4] {};
 	uint32_t                          shader_stage_count = 0;
 	for (const auto* stage: stages) {
 		if (stage != nullptr) {
-			shader_stages[shader_stage_count++] = {.stage  = NativeShaderStage(stage->info.stage),
-			                                       .module = stage->module,
-			                                       .pName  = "main"};
+			auto& stage_info = shader_stages[shader_stage_count];
+			stage_info.stage  = NativeShaderStage(stage->info.stage);
+			stage_info.module = stage->module;
+			stage_info.pName  = "main";
+			// A Wave32 pixel shader lowers lane operations for 32 lanes and cannot run on a Wave64
+			// host subgroup; ask for the guest size so both agree.
+			if (stage_info.stage == vk::ShaderStageFlagBits::eFragment) {
+				const auto wave_size = graphics.RequiredFragmentSubgroupSize(stage->info.wave_size);
+				if (wave_size != 0) {
+					required_subgroup_size[shader_stage_count].requiredSubgroupSize = wave_size;
+					stage_info.pNext = &required_subgroup_size[shader_stage_count];
+					static std::atomic_bool warned = false;
+					if (!warned.exchange(true, std::memory_order_relaxed)) {
+						Log::WriteToConsoleAndLog(fmt::format(
+						    "Fragment subgroup size: running wave{} pixel shaders as required host subgroup "
+						    "size {} instead of {}.\n",
+						    stage->info.wave_size, wave_size, graphics.subgroup_size));
+					}
+				}
+			}
+			shader_stage_count++;
 		}
 	}
 	if (task_module) {

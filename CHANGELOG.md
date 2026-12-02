@@ -1,8 +1,29 @@
 # Changelog
 
-Versions use `0.2.0+DDMMYYYY.BBBB`, where `DDMMYYYY` is the UTC build date and `BBBB` is the
+Versions use `0.2.1+DDMMYYYY.BBBB`, where `DDMMYYYY` is the UTC build date and `BBBB` is the
 build total. Release tags and package names use the same numbers: `sillicene-DDMMYYYY.BBBB` and
 `sillicene-DDMMYYYY.BBBB-Windows-x64.zip`.
+
+## 0.2.1+02122026
+
+### Rendering
+
+- Pixel shaders keep their guest wave size on the host. Wave32 fragment shaders now ask
+  Vulkan for a 32-lane subgroup when the device default is 64 and subgroup-size control
+  supports the fragment stage, instead of lowering lane operations for 32 lanes and then
+  running them in a 64-lane subgroup. The same mismatch was reported to stall the GPU and
+  end in a device-loss timeout on the clustered-lighting draw that follows the first
+  compute passes, which kept the game on the loading screen.
+- The device log reports `Vulkan fragment subgroup control` and the first shader that
+  needs the requested size, so a run shows whether the correction applied.
+
+### Known limitations
+
+- The subgroup correction depends on the driver advertising the fragment stage in
+  `requiredSubgroupSizeStages`. Devices that do not are left unchanged and the Wave32
+  mismatch remains.
+- The loading-screen fatal of the title itself, the remaining unresolved imports, the
+  cold-cache pipeline stalls and the memory pressure are unaffected by this release.
 
 ## 0.2.0+29112026
 
