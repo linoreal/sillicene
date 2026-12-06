@@ -50836,11 +50836,11 @@ void CheckComputeLdsLimit(VulkanHarness &vulkan) {
       {.type = Prospero::ShaderBinaryType::kCs,
        .code_size_bytes = static_cast<u32>(code.size() * sizeof(u32))});
 
-  GraphicContext graphics;
-  graphics.device = vulkan.Device();
-  graphics.physical_device_properties =
-      vulkan.RuntimeContext().GetPhysicalDeviceProperties();
+  // The cache reads the limit from its context, so override it in place and restore it before
+  // the case returns; a failed Require aborts the process.
+  GraphicContext &graphics = vulkan.RuntimeContext();
   auto &limit = graphics.physical_device_properties.limits.maxComputeSharedMemorySize;
+  const auto saved_limit = limit;
   // Reproduce a 48-KiB host, or a smaller host limit when the test device requires it.
   limit = std::min(limit, 48u * 1024u) & ~511u;
   const auto limit_units = static_cast<uint16_t>(limit / 512u);
@@ -50850,7 +50850,8 @@ void CheckComputeLdsLimit(VulkanHarness &vulkan) {
   regs.cs_regs.num_thread_y = 1;
   regs.cs_regs.num_thread_z = 1;
   regs.cs_regs.wave_size = 32;
-  PipelineCache cache(graphics, nullptr);
+  CommandScheduler scheduler(vulkan.RuntimeRenderer(), graphics);
+  PipelineCache cache(graphics, scheduler, nullptr);
   uint64_t previous_id = 0;
   uint16_t previous_units = 0;
   for (const auto units : {static_cast<uint16_t>(limit_units - 1u), limit_units,
@@ -50873,6 +50874,7 @@ void CheckComputeLdsLimit(VulkanHarness &vulkan) {
     previous_id = program->id;
     previous_units = units;
   }
+  limit = saved_limit;
   std::printf("[gpu]     %-32s ok\n", name);
 }
 
@@ -50907,7 +50909,8 @@ void CheckTessellationWaveSizes(VulkanHarness &vulkan) {
   HW::Context context;
   context.SetLsHsConfig(0x0001062au); // 42 patches, 6 input and 4 output control points
   context.SetTfParam(0x00040042u);    // quads
-  PipelineCache cache(vulkan.RuntimeContext(), nullptr);
+  CommandScheduler scheduler(vulkan.RuntimeRenderer(), vulkan.RuntimeContext());
+  PipelineCache cache(vulkan.RuntimeContext(), scheduler, nullptr);
   // The captured draw sets HS_W32 (bit 21) and GS_W32 (bit 22).
   for (const auto [stages, hs_wave, gs_wave] :
        {std::tuple{0x0260210du, 32u, 32u}, {0x0020210du, 32u, 64u}, {0x0040210du, 64u, 32u}}) {
@@ -50973,7 +50976,8 @@ void CheckStableProgramIds(VulkanHarness &vulkan) {
   };
   std::array<uint64_t, 3> forward{}, reverse{};
   {
-    PipelineCache cache(vulkan.RuntimeContext(), nullptr);
+    CommandScheduler scheduler(vulkan.RuntimeRenderer(), vulkan.RuntimeContext());
+  PipelineCache cache(vulkan.RuntimeContext(), scheduler, nullptr);
     for (size_t i = 0; i < cases.size(); i++) forward[i] = compile(cache, cases[i]);
     // One compute module per case and nothing else.
     auto expected = PipelineCacheTestAccess::Compiled(cache);
@@ -50983,7 +50987,8 @@ void CheckStableProgramIds(VulkanHarness &vulkan) {
             "the per-stage compile counts missed or added a module");
   }
   {
-    PipelineCache cache(vulkan.RuntimeContext(), nullptr);
+    CommandScheduler scheduler(vulkan.RuntimeRenderer(), vulkan.RuntimeContext());
+  PipelineCache cache(vulkan.RuntimeContext(), scheduler, nullptr);
     for (size_t i = cases.size(); i-- > 0;) reverse[i] = compile(cache, cases[i]);
   }
   Require(name, "order independence", forward == reverse,
@@ -51008,7 +51013,8 @@ void CheckGraphicsPushDataModules(VulkanHarness &vulkan) {
                                 EncodeExp1(0, 0, 0, 0), EncodeSopp(0x01)};
   const ShaderParams pixel_params{.code = pixel, .user_data_count = 4, .hash = 1};
   const ShaderParams vertex_params{.code = vertex, .user_data_count = 1, .hash = 2};
-  PipelineCache cache(vulkan.RuntimeContext(), nullptr);
+  CommandScheduler scheduler(vulkan.RuntimeRenderer(), vulkan.RuntimeContext());
+  PipelineCache cache(vulkan.RuntimeContext(), scheduler, nullptr);
   const auto lookup = [&](const ShaderParams &params, auto input, PushData::Window push_data) {
     return PipelineCacheTestAccess::GetProgram(cache, params, input, push_data);
   };
@@ -51082,7 +51088,8 @@ void CheckComputeQueueModules(VulkanHarness &vulkan) {
     ShaderMapUserData(reinterpret_cast<uint64_t>(code->data()),
         {.type = Prospero::ShaderBinaryType::kCs,
          .code_size_bytes = static_cast<u32>(code->size() * sizeof(u32))});
-  PipelineCache cache(vulkan.RuntimeContext(), nullptr);
+  CommandScheduler scheduler(vulkan.RuntimeRenderer(), vulkan.RuntimeContext());
+  PipelineCache cache(vulkan.RuntimeContext(), scheduler, nullptr);
   const auto compile = [&](const std::vector<u32> &code, bool async) {
     HW::ComputeShaderInfo regs{};
     regs.cs_regs.data_addr = reinterpret_cast<uint64_t>(code.data());
