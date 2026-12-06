@@ -2,8 +2,9 @@
 
 #include "common/abi.h"
 #include "common/assert.h"
-#include "common/emulatorConfig.h"
+#include "common/diagnostics.h"
 #include "common/discordPresence.h"
+#include "common/emulatorConfig.h"
 #include "common/file.h"
 #include "common/hostStats.h"
 #include "common/logging/log.h"
@@ -169,6 +170,17 @@ static void Init(const Config::ConfigOptions& cfg, const std::filesystem::path& 
 
 	if (Common::File::IsFileExisting(param_json)) {
 		Loader::SystemContentLoadParamSfo(param_json);
+	} else {
+		Common::Diagnostics::Record("Game metadata", Common::Diagnostics::Status::Unavailable,
+		                            "param.json not found", Common::PathToString(param_json));
+	}
+	if (cfg.splash_mode == Config::SplashMode::Game) {
+		const auto fallback = param_json.parent_path() / "pic1.dds";
+		if (!Common::File::IsFileExisting(fallback)) {
+			Common::Diagnostics::Record("Splash screen", Common::Diagnostics::Status::Unavailable,
+			                            "game splash images not found",
+			                            Common::PathToString(fallback));
+		}
 	}
 	Libs::Graphics::InitializeSplashScreen(param_json.parent_path(), cfg.splash_mode);
 
@@ -232,10 +244,35 @@ void Run(const RunOptions& options) {
 	}
 	std::string title_name;
 	Loader::SystemContentParamSfoGetString("TITLE", &title_name);
+	Common::Diagnostics::SetContext(KYTY_VERSION, KYTY_BUILD_NUMBER, title_id, title_name);
 	PrintSystemInfo(title_name, title_id, options.app0_dir);
 	Libs::Graphics::SetPerformanceOverlayGameName(title_name);
 	Libs::Graphics::SetPerformanceOverlayWatermark(options.watermark);
+	if (!options.discord) {
+		Common::Diagnostics::Record("Discord presence", Common::Diagnostics::Status::Unavailable,
+		                            "disabled by --no-discord");
+	}
 	Common::DiscordPresence discord(options.discord, title_name);
+
+	if (!options.addcont_dir.empty() &&
+	    !Common::File::IsDirectoryExisting(options.addcont_dir)) {
+		Common::Diagnostics::Record("Additional content", Common::Diagnostics::Status::Unavailable,
+		                            "addcont directory does not exist",
+		                            Common::PathToString(options.addcont_dir));
+	}
+
+	{
+		Common::HostStatsSampler sampler;
+		const auto              host = sampler.Sample();
+		Common::Diagnostics::Memory memory;
+		memory.process_working_set = host.process_memory;
+		memory.process_virtual    = host.process_virtual;
+		memory.system_total       = host.system_memory_total;
+		memory.system_available   = host.system_free;
+		memory.gpu_used           = host.gpu_memory_in_use;
+		memory.gpu_budget         = host.gpu_memory_allocated;
+		Common::Diagnostics::RecordMemory(memory);
+	}
 
 	int ok = atexit(KytyClose);
 	EXIT_NOT_IMPLEMENTED(ok != 0);
@@ -255,6 +292,13 @@ void Run(const RunOptions& options) {
 	Libs::InitAll(rt->Symbols());
 
 	LoadElf(options.elf);
+
+	if (options.diagnostics || !options.diagnostics_file.empty()) {
+		if (!options.diagnostics_file.empty()) {
+			Common::Diagnostics::SetJsonPath(options.diagnostics_file);
+		}
+		Common::Diagnostics::WriteReport();
+	}
 
 	Execute(options.game_patch);
 }

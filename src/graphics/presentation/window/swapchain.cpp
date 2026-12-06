@@ -1,6 +1,7 @@
 #include "common/assert.h"
 #include "common/common.h"
 #include "common/debugCounters.h"
+#include "common/diagnostics.h"
 #include "common/emulatorConfig.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
@@ -352,6 +353,8 @@ vk::SurfaceFormatKHR Swapchain::SelectFormat() {
 	}
 	if (Config::HdrEnabled() && !IsHdrSupported()) {
 		LOGF("HDR10 surface unavailable; using SDR output\n");
+		Common::Diagnostics::Record("HDR10 output", Common::Diagnostics::Status::Degraded,
+		                            "HDR10 surface unavailable; using SDR output");
 	}
 	if (formats.size() == 1 && formats.front().format == vk::Format::eUndefined) {
 		return {vk::Format::eR8G8B8A8Unorm, vk::ColorSpaceKHR::eSrgbNonlinear};
@@ -446,6 +449,9 @@ void Swapchain::Create() {
 	if (std::find(surface.present_modes.begin(), surface.present_modes.end(),
 	              create_info.presentMode) == surface.present_modes.end()) {
 		LOGF("warning: requested present mode is unavailable; falling back to Fifo\n");
+		Common::Diagnostics::Record("Present mode",
+		                            Common::Diagnostics::Status::Degraded,
+		                            "requested present mode unavailable; falling back to Fifo");
 		create_info.presentMode = vk::PresentModeKHR::eFifo;
 	}
 	create_info.clipped = VK_TRUE;

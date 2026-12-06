@@ -494,6 +494,12 @@ add_executable(archive_file_tests EXCLUDE_FROM_ALL
 target_link_libraries(archive_file_tests common ZArchive::zarchive)
 target_include_directories(archive_file_tests PRIVATE ${inc_headers})
 
+add_executable(diagnostics_tests EXCLUDE_FROM_ALL
+	"${KYTY_TESTS_DIR}/DiagnosticsTests.cpp"
+)
+target_link_libraries(diagnostics_tests common sillicene_test_gtest)
+target_include_directories(diagnostics_tests PRIVATE ${inc_headers})
+
 add_executable(trophy_system_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/TrophySystemTests.cpp"
 )
@@ -893,6 +899,8 @@ if(BUILD_TESTING)
 		COMMAND $<TARGET_FILE:shader_recompiler_compute_tests> --scheduler-only)
 	add_test(NAME stream_buffer_ring
 		COMMAND $<TARGET_FILE:shader_recompiler_compute_tests> --stream-buffer-only)
+add_test(NAME diagnostics
+		COMMAND $<TARGET_FILE:diagnostics_tests>)
 	add_test(NAME gpu_command_lane
 		COMMAND $<TARGET_FILE:shader_recompiler_compute_tests> --gpu-command-lane-only)
 	add_test(NAME pm4_flip
@@ -999,6 +1007,7 @@ if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
 		add_test(NAME macos_sse4a COMMAND $<TARGET_FILE:macos_sse4a_tests>)
 		set_tests_properties(macos_sse4a PROPERTIES TIMEOUT 15)
 		add_dependencies(sillicene_tests macos_sse4a_tests)
+add_dependencies(sillicene_tests diagnostics_tests)
 	endif()
 endif()
 
