@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           # Release format: sillicene-<DDMMYYYY>.<buildtotal>, matching the
-          # launcher string 0.2.0+<DDMMYYYY>.<buildtotal>.
+          # launcher string 0.2.1+<DDMMYYYY>.<buildtotal>.
           version_date="$(date -u +'%d%m%Y')"
           build_number="$(printf '%04d' "${GITHUB_RUN_NUMBER}")"
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
