@@ -289,8 +289,12 @@ StreamBuffer::Download StreamBuffer::MapDownload(uint64_t size, uint64_t alignme
 		Commit();
 		return {this, mapped, offset, nullptr};
 	}
-	auto owner = std::make_unique<Buffer>(Graphics(), Scheduler(), Usage(), 0, AllFlags, size);
-	return {owner.get(), owner->Mapped().data(), 0, std::move(owner)};
+	auto  owner  = std::make_unique<Buffer>(Graphics(), Scheduler(), Usage(), 0, AllFlags, size);
+	auto* buffer = owner.get();
+	auto* mapped = buffer->Mapped().data();
+	// `owner` transfers into the result; the pointers stay valid because they point at its heap
+	// allocation, not at the local unique_ptr.
+	return {buffer, mapped, 0, std::move(owner)};
 }
 
 uint64_t StreamBuffer::Copy(const void* source, uint64_t size, uint64_t alignment) {
